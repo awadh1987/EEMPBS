@@ -10,6 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;1,6..72,300&family=Noto+Naskh+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="theme.js"></script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body class="is-loading">
@@ -19,13 +20,20 @@
   <button class="hdr-menu" id="menuBtn" type="button" aria-expanded="false" aria-controls="menu"><span class="hdr-menu-t" data-i18n="menu">القائمة</span></button>
   <nav class="hdr-nav" aria-label="Primary">
     <a href="#work" data-nav="work"><span data-i18n="navWork">الأعمال</span><sup>08</sup></a>
-    <a href="#about" data-nav="about"><span data-i18n="navAbout">الاستوديو</span></a>
     <a href="#lab" data-nav="lab"><span data-i18n="navLab">المختبر</span></a>
+    <a href="#portal" data-nav="portal"><span data-i18n="navPortal">بوابة العملاء</span></a>
     <a href="#platform" data-nav="platform"><span data-i18n="navPlatform">المنصة</span></a>
-    <a href="#journal" data-nav="journal"><span data-i18n="navJournal">المجلة</span><sup>05</sup></a>
+    <a href="#about" data-nav="about"><span data-i18n="navAbout">الاستوديو</span></a>
   </nav>
   <a class="wordmark" id="wordmark" href="#home" aria-label="EEMP Brand Studio, home"><span>EEMP</span><i>Brand</i><span>STUDIO</span></a>
   <div class="hdr-end">
+    <div class="theme-wrap" id="themeWrap">
+      <button type="button" class="theme-trigger" id="themeBtn" aria-expanded="false" aria-controls="themePop">
+        <span class="theme-swatch-dot" aria-hidden="true"></span>
+        <span data-i18n="themeLabel">السمة</span>
+      </button>
+      <div class="theme-pop" id="themePop" role="menu" aria-label="Theme templates"></div>
+    </div>
     <div class="lang-sw" role="group" aria-label="Language">
       <button type="button" class="lang-btn is-on" data-lang="ar">العربية</button>
       <span class="lang-sep" aria-hidden="true">/</span>
@@ -41,9 +49,10 @@
     <a href="#work" data-nav="work"><span class="menu-n">02</span><span class="menu-l" data-i18n="navWork">الأعمال</span></a>
     <a href="#about" data-nav="about"><span class="menu-n">03</span><span class="menu-l" data-i18n="navAbout">الاستوديو</span></a>
     <a href="#lab" data-nav="lab"><span class="menu-n">04</span><span class="menu-l" data-i18n="navLab">المختبر</span></a>
-    <a href="#platform" data-nav="platform"><span class="menu-n">05</span><span class="menu-l" data-i18n="navPlatform">المنصة</span></a>
-    <a href="#journal" data-nav="journal"><span class="menu-n">06</span><span class="menu-l" data-i18n="navJournal">المجلة</span></a>
-    <a href="#contact" data-nav="contact"><span class="menu-n">07</span><span class="menu-l" data-i18n="navContact">تواصل معنا</span></a>
+    <a href="#portal" data-nav="portal"><span class="menu-n">05</span><span class="menu-l" data-i18n="navPortal">بوابة العملاء</span></a>
+    <a href="#platform" data-nav="platform"><span class="menu-n">06</span><span class="menu-l" data-i18n="navPlatform">المنصة</span></a>
+    <a href="#journal" data-nav="journal"><span class="menu-n">07</span><span class="menu-l" data-i18n="navJournal">المجلة</span></a>
+    <a href="#contact" data-nav="contact"><span class="menu-n">08</span><span class="menu-l" data-i18n="navContact">تواصل معنا</span></a>
   </nav>
   <div class="menu-foot">
     <div class="lang-sw" role="group" aria-label="Language">
@@ -51,6 +60,7 @@
       <span class="lang-sep" aria-hidden="true">/</span>
       <button type="button" class="lang-btn" data-lang="en">EN</button>
     </div>
+    <button type="button" class="lang-btn" id="mobileThemeCycle" data-i18n="cycleTheme">تبديل القالب</button>
     <span>MTL <b class="clk" data-tz="America/Toronto">--:--</b></span>
     <span>MIL <b class="clk" data-tz="Europe/Rome">--:--</b></span>
   </div>

@@ -1,23 +1,26 @@
-# Security Specification — EEMP Brand Studio Multi-Tenant Rules
+# EEMP Brand Studio — Firestore Security Specification (Phase 0 TDD)
 
-## 1. Data Invariants
-1. **Tenant Isolation**: A tenant workspace (`/tenants/{tenantId}`) can only be read, updated, or deleted by its `ownerId` (with verified email) or the platform admin (`awadh.a.1987@gmail.com` or `/admins/{uid}`).
-2. **Master Gate Relational Sync**: Every subcollection document (`members`, `integrations`, `briefs`, `syncLogs`) MUST verify parent `/tenants/{tenantId}` ownership via `get()` and match `tenantId == path.tenantId`.
-3. **Immutable Ownership & Timestamps**: `ownerId`, `tenantId`, and `createdAt` cannot change after creation; `createdAt` and `updatedAt` must strictly equal `request.time`.
-4. **No PII Leakage**: Tenant workspaces never expose personal emails or contact lists publicly; all reads require verified authentication and explicit ownership/membership checks.
-5. **Terminal State Locking**: Once a `TenantWorkspace` or `TenantBrief` reaches `status == 'archived'`, non-admin clients cannot mutate it further.
-6. **Strict Schema & Array Bounds**: Every write validates exact allowed keys (`hasAll` + `hasOnly`), string length bounds, hex/slug/HTTPS URL regexes, and bounded arrays.
+## 1. Core Data Invariants
+1. **Owner-Only Profile PII**: `/userProfiles/{userId}` can ONLY be read, created, or updated by `request.auth.uid == userId` or `isAdmin()`. No blanket `isSignedIn()` reads. Avatar data is strictly capped at 36,000 characters and must be either empty, an `https://` URL, or a `data:image/(jpeg|png|webp);base64,...` image string.
+2. **Invite-Bound Portal Access**: `/portalInvites/{inviteCode}` can only be created/revoked by the parent tenant owner or admin. An invited user can only read or claim an invite if their verified email matches `stakeholderEmail` (lowercased) and `status == 'pending'`. Claiming locks `claimedByUid == request.auth.uid` and transitions `status` to `'active'`.
+3. **Master Gate Revocability**: `/tenants/{tenantId}/portalMembers/{memberId}` is verified against `/portalInvites/{inviteCode}` on stakeholder claim (or created by tenant owner). If the tenant owner revokes `status` to `'revoked'` or deletes the record, stakeholder access to `/tenants/{tenantId}/deliverables/{deliverableId}` terminates immediately.
+4. **Tiered Deliverable Sign-Off & Terminal Lock**:
+   - Tenant owners/admins can create, edit, and delete deliverables.
+   - Active portal stakeholders with `role in ['approver', 'executive']` can ONLY update `['status', 'signOffByUid', 'signOffByName', 'signOffNote', 'signedOffAt', 'updatedAt']` when `existing().status in ['in_review', 'changes_requested']` and `incoming().status in ['approved', 'changes_requested']`.
+   - Once `existing().status == 'approved'`, the milestone is terminally locked against further stakeholder edits (admin override only).
+   - Reviewers (`role == 'reviewer'`) have read-only access to deliverables and cannot approve milestones.
+5. **Multi-Tenant Isolation**: All tenant subcollections (`members`, `portalMembers`, `deliverables`, `integrations`, `briefs`, `syncLogs`) enforce parent path binding (`tenantId == tenantId`), strict `isValidId()` path validation, strict `hasAll`/`hasOnly` blueprints, and `request.time` server timestamps.
 
-## 2. The "Dirty Dozen" Adversarial Payloads
-1. **Unauthenticated Tenant Read**: `GET /tenants/t1` with `auth == null` -> `PERMISSION_DENIED`.
-2. **Unverified Email Spoof**: `GET /tenants/t1` with `email == 'awadh.a.1987@gmail.com'`, `email_verified == false` -> `PERMISSION_DENIED`.
-3. **Cross-Tenant Read**: User B attempts `GET /tenants/t1/integrations/eemp` owned by User A -> `PERMISSION_DENIED`.
-4. **Identity Spoofing on Create**: User A attempts `CREATE /tenants/t2` with `ownerId: 'user_b'` -> `PERMISSION_DENIED`.
-5. **Shadow Ghost Field Injection**: User A creates `/tenants/t2` adding `isSuperAdmin: true` -> `PERMISSION_DENIED`.
-6. **ID Poisoning**: User A attempts `CREATE /tenants/<200-char-invalid-id>` -> `PERMISSION_DENIED`.
-7. **Client Timestamp Tampering**: User A creates `/tenants/t1/briefs/b1` with backdated `createdAt` -> `PERMISSION_DENIED`.
-8. **Orphaned Subcollection Write**: User A creates `/tenants/nonexistent/briefs/b1` -> `PERMISSION_DENIED`.
-9. **Immutable Field Hijack**: User A updates `/tenants/t1` attempting to modify `ownerId` or `createdAt` -> `PERMISSION_DENIED`.
-10. **Terminal Archive Mutation**: Non-admin User A updates an `'archived'` brief back to `'draft'` -> `PERMISSION_DENIED`.
-11. **Unbounded Array / Invalid Module Poisoning**: User A sets `enabledModules` with 25 elements or unknown module name -> `PERMISSION_DENIED`.
-12. **Insecure Webhook URL Scheme**: User A sets `eempBaseUrl: 'javascript:alert(1)'` or `'http://169.254.169.254'` -> `PERMISSION_DENIED`.
+## 2. The "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
+1. **Unauthenticated Profile Read**: Read `/userProfiles/user-a` with `auth == null`.
+2. **Cross-User PII Read**: Read `/userProfiles/user-b` as `user-a`.
+3. **Profile Shadow Field Injection**: Update `/userProfiles/user-a` adding `isAdmin: true`.
+4. **Oversized Avatar DoW**: Write `/userProfiles/user-a` with 50KB `avatarData` or `javascript:` URI.
+5. **Uninvited Stakeholder Claim**: Claim `/portalInvites/inv-123` as `mallory@example.com` when `stakeholderEmail` is `client@example.com`.
+6. **Spoofed Unverified Email Admin/Stakeholder**: Access `/portalInvites/inv-123` with `email_verified: false`.
+7. **Self-Granted Portal Membership Without Valid Invite**: Create `/tenants/t1/portalMembers/mallory` with a fake `inviteCode`.
+8. **Reviewer Escalating to Approve Deliverable**: Stakeholder with `role: 'reviewer'` updates deliverable `status: 'approved'`.
+9. **Stakeholder Editing Deliverable Title/Owner**: Approver updates `title` or `ownerId` during milestone sign-off.
+10. **Post-Approval Tampering (Terminal Lock Bypass)**: Approver changes an already `'approved'` deliverable back to `'changes_requested'`.
+11. **Revoked Stakeholder Deliverable Read**: Stakeholder with `portalMembers/{uid}.status == 'revoked'` reads `/tenants/t1/deliverables/d1`.
+12. **Blanket List Query Scraping**: List `/portalInvites` or `/tenants/t1/deliverables` without matching owner/stakeholder constraints.

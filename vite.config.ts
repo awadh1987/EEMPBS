@@ -189,6 +189,8 @@ export default defineConfig({
       'react/jsx-dev-runtime',
       'recharts',
       'dompurify',
+      'jszip',
+      'jspdf',
       'firebase/app',
       'firebase/auth',
       'firebase/firestore',

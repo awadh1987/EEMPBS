@@ -1,10 +1,18 @@
 import { initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -26,6 +34,9 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import './platform-charts';
 import './creative-lab';
+import './account-panel';
+import './brand-export';
+import './client-portal';
 
 export enum OperationType {
   CREATE = 'create',
@@ -228,9 +239,10 @@ function serializeUser(u: User | null) {
   return {
     uid: u.uid,
     email: u.email || '',
-    displayName: u.displayName || u.email || 'Studio Owner',
+    displayName: u.displayName || u.email || 'Studio User',
     photoURL: u.photoURL || '',
     emailVerified: u.emailVerified,
+    providerIds: u.providerData.map((p) => p.providerId),
   };
 }
 
@@ -704,6 +716,521 @@ async function seedSampleTenants() {
   return created;
 }
 
+/* ---------- Client Account, Profile, Portal Invites & Milestone Deliverables ---------- */
+const VALID_LANGS = new Set(['ar', 'en']);
+const VALID_THEMES = new Set(['editorial', 'dark', 'transparent', 'sand', 'cobalt']);
+const VALID_ACCOUNT_TYPES = new Set(['client', 'tenant_member']);
+const VALID_STAKEHOLDER_ROLES = new Set(['approver', 'reviewer', 'executive']);
+const VALID_INVITE_STATUS = new Set(['pending', 'active', 'revoked']);
+const VALID_PHASES = new Set(['discovery', 'identity', 'production', 'launch']);
+const VALID_DELIV_TYPES = new Set([
+  'brand_guidelines',
+  'visual_identity',
+  'campaign_assets',
+  'digital_flagship',
+  'motion_film',
+]);
+const VALID_DELIV_STATUS = new Set(['in_progress', 'in_review', 'changes_requested', 'approved']);
+
+function sanitizeEmailStr(value: unknown): string {
+  const s = typeof value === 'string' ? value.trim().toLowerCase().slice(0, 160) : '';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : '';
+}
+
+function sanitizeAvatarData(value: unknown): string {
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (!s || s.length > 36000) return '';
+  if (/^https:\/\/[a-zA-Z0-9.\-/:_%?=&]+$/.test(s)) return s;
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s)) return s;
+  return '';
+}
+
+function sanitizeMilestoneCode(value: unknown): string {
+  const cleaned = (typeof value === 'string' ? value : '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_.-]+/g, '')
+    .slice(0, 24);
+  return cleaned || 'M1';
+}
+
+function generateInviteCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = 'INV-';
+  const bytes = new Uint8Array(10);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    if (i === 5) out += '-';
+    out += chars[bytes[i] % chars.length];
+  }
+  return out;
+}
+
+async function getUserProfile(uid?: string) {
+  const u = requireUser();
+  const targetUid = uid && uid === u.uid ? uid : u.uid;
+  const path = `userProfiles/${targetUid}`;
+  try {
+    const snap = await getDoc(doc(db, 'userProfiles', targetUid));
+    return snap.exists() ? serializeDoc(snap.id, snap.data()) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+async function saveUserProfile(input: Record<string, unknown>) {
+  const u = requireUser();
+  const path = `userProfiles/${u.uid}`;
+  const ref = doc(db, 'userProfiles', u.uid);
+  const displayName = clampStr(input.displayName, 100, u.displayName || u.email || 'Studio User');
+  const fields = {
+    displayName: displayName.length >= 1 ? displayName : 'Studio User',
+    jobTitle: clampStr(input.jobTitle, 100, ''),
+    company: clampStr(input.company, 120, ''),
+    phone: clampStr(input.phone, 40, ''),
+    bio: clampStr(input.bio, 400, ''),
+    avatarData: sanitizeAvatarData(input.avatarData),
+    preferredLang: VALID_LANGS.has(String(input.preferredLang)) ? String(input.preferredLang) : 'ar',
+    preferredTheme: VALID_THEMES.has(String(input.preferredTheme)) ? String(input.preferredTheme) : 'editorial',
+    accountType: VALID_ACCOUNT_TYPES.has(String(input.accountType)) ? String(input.accountType) : 'client',
+    emailNotifications: input.emailNotifications === undefined ? true : Boolean(input.emailNotifications),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (displayName && displayName !== u.displayName) {
+      await updateProfile(u, { displayName });
+    }
+  } catch {
+    // Profile displayName sync is best-effort; Firestore remains authoritative
+  }
+
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, fields);
+    } else {
+      await setDoc(ref, {
+        userId: u.uid,
+        ...fields,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return { id: u.uid, userId: u.uid, ...fields, updatedAt: new Date().toISOString() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+async function signUpWithEmail(email: string, password: string, displayName: string, accountType: 'client' | 'tenant_member' = 'client') {
+  const cleanEmail = sanitizeEmailStr(email);
+  if (!cleanEmail) throw new Error('Please enter a valid email address.');
+  if (typeof password !== 'string' || password.length < 8) {
+    throw new Error('Password must be at least 8 characters long.');
+  }
+  const res = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  const cleanName = clampStr(displayName, 100, cleanEmail.split('@')[0]);
+  if (cleanName) {
+    await updateProfile(res.user, { displayName: cleanName });
+  }
+  try {
+    await sendEmailVerification(res.user);
+  } catch {
+    // Non-blocking; user can resend verification from Account Control Panel
+  }
+  await saveUserProfile({
+    displayName: cleanName,
+    accountType,
+    preferredLang: (window as unknown as { EEMP_I18N?: { getLang: () => string } }).EEMP_I18N?.getLang() || 'ar',
+    preferredTheme: (window as unknown as { EEMP_THEME?: { getTheme: () => string } }).EEMP_THEME?.getTheme() || 'editorial',
+    emailNotifications: true,
+  });
+  return serializeUser(res.user);
+}
+
+async function signInWithEmail(email: string, password: string) {
+  const cleanEmail = sanitizeEmailStr(email);
+  if (!cleanEmail) throw new Error('Please enter a valid email address.');
+  const res = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  return serializeUser(res.user);
+}
+
+async function sendPasswordReset(email: string) {
+  const cleanEmail = sanitizeEmailStr(email);
+  if (!cleanEmail) throw new Error('Please enter a valid email address.');
+  await sendPasswordResetEmail(auth, cleanEmail);
+  return { sent: true, email: cleanEmail };
+}
+
+async function changePassword(currentPassword: string, newPassword: string) {
+  const u = requireUser();
+  if (!u.email) throw new Error('No email address is attached to this account.');
+  if (typeof newPassword !== 'string' || newPassword.length < 8) {
+    throw new Error('New password must be at least 8 characters long.');
+  }
+  const cred = EmailAuthProvider.credential(u.email, currentPassword);
+  await reauthenticateWithCredential(u, cred);
+  await updatePassword(u, newPassword);
+  return { updated: true };
+}
+
+async function resendVerificationEmail() {
+  const u = requireUser();
+  await sendEmailVerification(u);
+  return { sent: true };
+}
+
+async function reloadCurrentUser() {
+  const u = requireUser();
+  await u.reload();
+  await u.getIdToken(true);
+  return serializeUser(auth.currentUser);
+}
+
+/* ---------- Portal Invites & Stakeholder Membership ---------- */
+async function listTenantInvites(tenantId: string) {
+  const u = requireUser();
+  const path = 'portalInvites';
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', u.uid), limit(50));
+    const snap = await getDocs(q);
+    const rows = snap.docs
+      .map((d) => serializeDoc(d.id, d.data()))
+      .filter((row) => row.tenantId === tenantId);
+    rows.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    return rows;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+async function createPortalInvite(tenantId: string, tenantName: string, input: Record<string, unknown>) {
+  const u = requireUser();
+  const stakeholderEmail = sanitizeEmailStr(input.stakeholderEmail);
+  if (!stakeholderEmail) throw new Error('Please provide a valid stakeholder email address.');
+  const inviteCode = generateInviteCode();
+  const path = `portalInvites/${inviteCode}`;
+  const payload = {
+    inviteCode,
+    tenantId,
+    tenantName: clampStr(tenantName, 100, 'EEMP Brand Studio'),
+    ownerId: u.uid,
+    stakeholderName: clampStr(input.stakeholderName, 100, stakeholderEmail.split('@')[0]),
+    stakeholderEmail,
+    stakeholderRole: VALID_STAKEHOLDER_ROLES.has(String(input.stakeholderRole))
+      ? String(input.stakeholderRole)
+      : 'approver',
+    status: 'pending',
+    claimedByUid: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, path), payload);
+    return { id: inviteCode, ...payload, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+async function updatePortalInvite(inviteCode: string, patch: Record<string, unknown>, tenantId?: string, claimedByUid?: string) {
+  requireUser();
+  const path = `portalInvites/${inviteCode}`;
+  const updatePayload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.stakeholderName !== undefined) updatePayload.stakeholderName = clampStr(patch.stakeholderName, 100, 'Stakeholder');
+  if (patch.stakeholderRole !== undefined && VALID_STAKEHOLDER_ROLES.has(String(patch.stakeholderRole))) {
+    updatePayload.stakeholderRole = String(patch.stakeholderRole);
+  }
+  if (patch.status !== undefined && VALID_INVITE_STATUS.has(String(patch.status))) {
+    updatePayload.status = String(patch.status);
+  }
+  try {
+    await updateDoc(doc(db, path), updatePayload);
+    if (tenantId && claimedByUid) {
+      const memberRef = doc(db, `tenants/${tenantId}/portalMembers/${claimedByUid}`);
+      const memberPatch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      if (updatePayload.stakeholderRole) memberPatch.role = updatePayload.stakeholderRole;
+      if (updatePayload.status === 'revoked' || updatePayload.status === 'active') {
+        memberPatch.status = updatePayload.status;
+      }
+      if (Object.keys(memberPatch).length > 1) {
+        await updateDoc(memberRef, memberPatch).catch(() => { /* member may not have claimed yet */ });
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+async function deletePortalInvite(inviteCode: string, tenantId?: string, claimedByUid?: string) {
+  requireUser();
+  const path = `portalInvites/${inviteCode}`;
+  try {
+    await deleteDoc(doc(db, path));
+    if (tenantId && claimedByUid) {
+      await deleteDoc(doc(db, `tenants/${tenantId}/portalMembers/${claimedByUid}`)).catch(() => { /* optional */ });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+async function listMyPortalInvites() {
+  const u = requireUser();
+  const path = 'portalInvites';
+  const email = (u.email || '').trim().toLowerCase();
+  try {
+    const queries = [query(collection(db, path), where('claimedByUid', '==', u.uid), limit(25))];
+    if (email) {
+      queries.push(query(collection(db, path), where('stakeholderEmail', '==', email), limit(25)));
+    }
+    const snaps = await Promise.all(queries.map((q) => getDocs(q)));
+    const map = new Map<string, Record<string, unknown>>();
+    for (const snap of snaps) {
+      for (const d of snap.docs) {
+        map.set(d.id, serializeDoc(d.id, d.data()));
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+async function claimPortalInvite(rawCode: string) {
+  const u = requireUser();
+  const inviteCode = sanitizeId(rawCode, 'inv');
+  const invitePath = `portalInvites/${inviteCode}`;
+  try {
+    const snap = await getDoc(doc(db, invitePath));
+    if (!snap.exists()) {
+      throw new Error('Invitation code not found or not addressed to your verified email.');
+    }
+    const data = snap.data();
+    const tenantId = String(data.tenantId || '');
+    const role = VALID_STAKEHOLDER_ROLES.has(String(data.stakeholderRole))
+      ? String(data.stakeholderRole)
+      : 'approver';
+    if (data.status === 'revoked') {
+      throw new Error('This portal invitation has been revoked by the tenant administrator.');
+    }
+    if (data.status === 'pending') {
+      await updateDoc(doc(db, invitePath), {
+        status: 'active',
+        claimedByUid: u.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const memberPath = `tenants/${tenantId}/portalMembers/${u.uid}`;
+    const existingMember = await getDoc(doc(db, memberPath)).catch(() => null);
+    if (!existingMember || !existingMember.exists()) {
+      await setDoc(doc(db, memberPath), {
+        tenantId,
+        userId: u.uid,
+        inviteCode,
+        displayName: clampStr(u.displayName || data.stakeholderName || u.email || 'Client Stakeholder', 100, 'Stakeholder'),
+        role,
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return serializeDoc(inviteCode, { ...data, status: 'active', claimedByUid: u.uid });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, invitePath);
+  }
+}
+
+async function getTenantForPortal(tenantId: string) {
+  requireUser();
+  const path = `tenants/${tenantId}`;
+  try {
+    const snap = await getDoc(doc(db, path));
+    return snap.exists() ? serializeDoc(snap.id, snap.data()) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+async function listPortalMembers(tenantId: string) {
+  requireUser();
+  const path = `tenants/${tenantId}/portalMembers`;
+  try {
+    const q = query(collection(db, path), where('tenantId', '==', tenantId), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => serializeDoc(d.id, d.data()));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+/* ---------- Deliverables & Milestone Sign-Off ---------- */
+async function listDeliverables(tenantId: string) {
+  requireUser();
+  const path = `tenants/${tenantId}/deliverables`;
+  try {
+    const q = query(collection(db, path), where('tenantId', '==', tenantId), limit(50));
+    const snap = await getDocs(q);
+    const rows = snap.docs.map((d) => serializeDoc(d.id, d.data()));
+    rows.sort((a, b) => String(a.milestoneCode || '').localeCompare(String(b.milestoneCode || '')));
+    return rows;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+async function createDeliverable(tenantId: string, input: Record<string, unknown>) {
+  const u = requireUser();
+  const deliverableId = sanitizeId(input.id || `deliv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`, 'deliv');
+  const path = `tenants/${tenantId}/deliverables/${deliverableId}`;
+  const title = clampStr(input.title, 140, 'Brand Milestone Deliverable');
+  const payload = {
+    tenantId,
+    ownerId: u.uid,
+    milestoneCode: sanitizeMilestoneCode(input.milestoneCode),
+    title: title.length >= 2 ? title : 'Brand Deliverable',
+    phase: VALID_PHASES.has(String(input.phase)) ? String(input.phase) : 'identity',
+    deliverableType: VALID_DELIV_TYPES.has(String(input.deliverableType))
+      ? String(input.deliverableType)
+      : 'brand_guidelines',
+    version: clampStr(input.version, 24, 'v1.0'),
+    dueDate: clampStr(input.dueDate, 24, ''),
+    summary: clampStr(input.summary, 1200, ''),
+    previewUrl: sanitizeHttpsUrl(input.previewUrl),
+    status: VALID_DELIV_STATUS.has(String(input.status)) ? String(input.status) : 'in_review',
+    signOffByUid: '',
+    signOffByName: '',
+    signOffNote: '',
+    signedOffAt: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, path), payload);
+    return { id: deliverableId, ...payload, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+async function updateDeliverable(tenantId: string, deliverableId: string, patch: Record<string, unknown>) {
+  requireUser();
+  const path = `tenants/${tenantId}/deliverables/${deliverableId}`;
+  const updatePayload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.milestoneCode !== undefined) updatePayload.milestoneCode = sanitizeMilestoneCode(patch.milestoneCode);
+  if (patch.title !== undefined) updatePayload.title = clampStr(patch.title, 140, 'Brand Deliverable');
+  if (patch.phase !== undefined && VALID_PHASES.has(String(patch.phase))) updatePayload.phase = String(patch.phase);
+  if (patch.deliverableType !== undefined && VALID_DELIV_TYPES.has(String(patch.deliverableType))) {
+    updatePayload.deliverableType = String(patch.deliverableType);
+  }
+  if (patch.version !== undefined) updatePayload.version = clampStr(patch.version, 24, 'v1.0');
+  if (patch.dueDate !== undefined) updatePayload.dueDate = clampStr(patch.dueDate, 24, '');
+  if (patch.summary !== undefined) updatePayload.summary = clampStr(patch.summary, 1200, '');
+  if (patch.previewUrl !== undefined) updatePayload.previewUrl = sanitizeHttpsUrl(patch.previewUrl);
+  if (patch.status !== undefined && VALID_DELIV_STATUS.has(String(patch.status))) updatePayload.status = String(patch.status);
+  try {
+    await updateDoc(doc(db, path), updatePayload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+async function signOffDeliverable(
+  tenantId: string,
+  deliverableId: string,
+  decision: 'approved' | 'changes_requested',
+  note = ''
+) {
+  const u = requireUser();
+  const path = `tenants/${tenantId}/deliverables/${deliverableId}`;
+  const nextStatus = decision === 'approved' ? 'approved' : 'changes_requested';
+  const payload = {
+    status: nextStatus,
+    signOffByUid: u.uid,
+    signOffByName: clampStr(u.displayName || u.email || 'Client Stakeholder', 100, 'Stakeholder'),
+    signOffNote: clampStr(note, 600, ''),
+    signedOffAt: new Date().toISOString().slice(0, 40),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await updateDoc(doc(db, path), payload);
+    return payload;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+async function deleteDeliverable(tenantId: string, deliverableId: string) {
+  requireUser();
+  const path = `tenants/${tenantId}/deliverables/${deliverableId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+async function seedSampleDeliverables(tenantId: string) {
+  requireUser();
+  const items = [
+    {
+      milestoneCode: 'M1',
+      title: 'Brand Positioning & Verbal Architecture',
+      phase: 'discovery',
+      deliverableType: 'brand_guidelines',
+      version: 'v2.0',
+      dueDate: '2026-12-20',
+      summary: 'Complete bilingual (Arabic / English) brand narrative, tone-of-voice matrix, and EEMP audience positioning blueprint.',
+      previewUrl: '',
+      status: 'in_review',
+    },
+    {
+      milestoneCode: 'M2',
+      title: 'Visual Identity, Wordmark & Bilingual Typography System',
+      phase: 'identity',
+      deliverableType: 'visual_identity',
+      version: 'v1.4',
+      dueDate: '2026-12-28',
+      summary: 'Primary monogram, Arabic/Latin typographic scale, multi-theme color tokens (Light, Dark Obsidian, Transparent Glass), and grid specifications.',
+      previewUrl: '',
+      status: 'in_review',
+    },
+    {
+      milestoneCode: 'M3',
+      title: 'Packaging Specs & Campaign Launch Templates',
+      phase: 'production',
+      deliverableType: 'campaign_assets',
+      version: 'v1.1',
+      dueDate: '2027-01-12',
+      summary: 'Print-ready packaging dielines, editable SVG campaign layers, and social launch key visuals mapped to EEMP attribution UTM parameters.',
+      previewUrl: '',
+      status: 'in_progress',
+    },
+    {
+      milestoneCode: 'M4',
+      title: 'Digital Flagship & EEMP Conversion Handover',
+      phase: 'launch',
+      deliverableType: 'digital_flagship',
+      version: 'v1.0',
+      dueDate: '2027-01-24',
+      summary: 'Production design tokens, responsive web components, and verified EEMP CRM/webhook telemetry setup.',
+      previewUrl: '',
+      status: 'in_progress',
+    },
+  ];
+  const created: Record<string, unknown>[] = [];
+  for (const item of items) {
+    const d = await createDeliverable(tenantId, item);
+    created.push(d);
+  }
+  return created;
+}
+
 const EEMPFirebase = {
   getUser: () => serializeUser(auth.currentUser),
   onAuthChange: (cb: (user: ReturnType<typeof serializeUser>) => void) =>
@@ -712,9 +1239,17 @@ const EEMPFirebase = {
     const res = await signInWithPopup(auth, googleProvider);
     return serializeUser(res.user);
   },
+  signUpWithEmail,
+  signInWithEmail,
+  sendPasswordReset,
+  changePassword,
+  resendVerificationEmail,
+  reloadCurrentUser,
   signOutUser: async () => {
     await signOut(auth);
   },
+  getUserProfile,
+  saveUserProfile,
   listTenants,
   createTenant,
   updateTenant,
@@ -732,6 +1267,20 @@ const EEMPFirebase = {
   deleteBrief,
   listSyncLogs,
   recordSyncLog,
+  listTenantInvites,
+  createPortalInvite,
+  updatePortalInvite,
+  deletePortalInvite,
+  listMyPortalInvites,
+  claimPortalInvite,
+  getTenantForPortal,
+  listPortalMembers,
+  listDeliverables,
+  createDeliverable,
+  updateDeliverable,
+  signOffDeliverable,
+  deleteDeliverable,
+  seedSampleDeliverables,
 };
 
 declare global {

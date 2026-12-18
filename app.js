@@ -40,6 +40,8 @@
     members: [],
     briefs: [],
     syncLogs: [],
+    invites: [],
+    deliverables: [],
     tab: 'analytics',
     loading: false,
     lastReceipt: null,
@@ -92,7 +94,13 @@
 
   function applyTenantBranding() {
     var t = activeTenant();
-    document.documentElement.style.setProperty('--accent', safeAccent(t.accentColor));
+    var accent = safeAccent(t.accentColor);
+    var thMeta = window.EEMP_THEME && window.EEMP_THEME.getThemeMeta ? window.EEMP_THEME.getThemeMeta() : null;
+    if (thMeta && thMeta.mode === 'dark' && accent.toUpperCase() === '#221F20') {
+      document.documentElement.style.removeProperty('--accent');
+    } else {
+      document.documentElement.style.setProperty('--accent', accent);
+    }
     if (wordmarkEl) {
       wordmarkEl.innerHTML = formatWordmark(t.name);
       wordmarkEl.setAttribute('aria-label', t.name + ', home');
@@ -132,18 +140,24 @@
       platformState.members = [];
       platformState.briefs = [];
       platformState.syncLogs = [];
+      platformState.invites = [];
+      platformState.deliverables = [];
       return Promise.resolve();
     }
     return Promise.all([
       api.getIntegration(tenantId).catch(function () { return null; }),
       api.listMembers(tenantId).catch(function () { return []; }),
       api.listBriefs(tenantId).catch(function () { return []; }),
-      api.listSyncLogs(tenantId).catch(function () { return []; })
+      api.listSyncLogs(tenantId).catch(function () { return []; }),
+      api.listTenantInvites(tenantId).catch(function () { return []; }),
+      api.listDeliverables(tenantId).catch(function () { return []; })
     ]).then(function (res) {
       platformState.integration = res[0];
       platformState.members = res[1] || [];
       platformState.briefs = res[2] || [];
       platformState.syncLogs = res[3] || [];
+      platformState.invites = res[4] || [];
+      platformState.deliverables = res[5] || [];
     });
   }
 
@@ -155,6 +169,8 @@
       platformState.members = [];
       platformState.briefs = [];
       platformState.syncLogs = [];
+      platformState.invites = [];
+      platformState.deliverables = [];
       applyTenantBranding();
       refreshPlatformViewIfActive();
       return Promise.resolve();
@@ -304,6 +320,105 @@
     }
   });
 
+  function mountClientPortal(root, inviteCode) {
+    var target = $('#portalMount', root || view);
+    if (!target) return;
+    if (window.EEMPClientPortal && typeof window.EEMPClientPortal.mount === 'function') {
+      window.EEMPClientPortal.mount(target, {
+        lang: curLang(),
+        initialInviteCode: inviteCode || ''
+      });
+    }
+  }
+
+  function unmountClientPortal(root) {
+    var target = $('#portalMount', root || view);
+    if (target && window.EEMPClientPortal && typeof window.EEMPClientPortal.unmount === 'function') {
+      window.EEMPClientPortal.unmount(target);
+    }
+  }
+
+  window.addEventListener('eemp-portal-ready', function () {
+    if (curRoute && curRoute.name === 'portal') {
+      mountClientPortal(view, curRoute.inviteCode || '');
+    }
+  });
+
+  function mountTenantAccountPanel(root) {
+    var target = $('#plAccountMount', root || view);
+    if (!target) return;
+    if (window.EEMPAccountPanel && typeof window.EEMPAccountPanel.mount === 'function') {
+      window.EEMPAccountPanel.mount(target, {
+        mode: 'tenant',
+        lang: curLang(),
+        tenantName: activeTenant().name,
+        onUserUpdated: function () {
+          var api = fb();
+          if (api) platformState.user = api.getUser();
+          refreshPlatformViewIfActive();
+        }
+      });
+    }
+  }
+
+  function unmountTenantAccountPanel(root) {
+    var target = $('#plAccountMount', root || view);
+    if (target && window.EEMPAccountPanel && typeof window.EEMPAccountPanel.unmount === 'function') {
+      window.EEMPAccountPanel.unmount(target);
+    }
+  }
+
+  window.addEventListener('eemp-account-panel-ready', function () {
+    if (curRoute && curRoute.name === 'platform' && platformState.tab === 'portal_admin') {
+      mountTenantAccountPanel(view);
+    }
+  });
+
+  function mountTenantBrandExport(root) {
+    var target = $('#plExportMount', root || view);
+    if (!target) return;
+    if (window.EEMPBrandExport && typeof window.EEMPBrandExport.mount === 'function') {
+      window.EEMPBrandExport.mount(target, {
+        lang: curLang(),
+        tenant: activeTenant(),
+        deliverables: platformState.deliverables || []
+      });
+    }
+  }
+
+  function unmountTenantBrandExport(root) {
+    var target = $('#plExportMount', root || view);
+    if (target && window.EEMPBrandExport && typeof window.EEMPBrandExport.unmount === 'function') {
+      window.EEMPBrandExport.unmount(target);
+    }
+  }
+
+  window.addEventListener('eemp-brand-export-ready', function () {
+    if (curRoute && curRoute.name === 'platform' && platformState.tab === 'export') {
+      mountTenantBrandExport(view);
+    }
+  });
+
+  function renderThemePopover() {
+    var pop = $('#themePop');
+    var themeApi = window.EEMP_THEME;
+    if (!pop || !themeApi || !themeApi.THEMES) return;
+    var activeId = themeApi.getTheme();
+    var isAr = curLang() === 'ar';
+    pop.innerHTML = themeApi.THEMES.map(function (th) {
+      var on = th.id === activeId;
+      return '<button type="button" class="theme-opt' + (on ? ' is-on' : '') + '" role="menuitemradio" aria-checked="' + (on ? 'true' : 'false') + '" data-theme-pick="' + esc(th.id) + '">' +
+        '<span class="theme-swatches" aria-hidden="true">' +
+          th.swatches.map(function (sw) { return '<span style="background:' + esc(sw) + '"></span>'; }).join('') +
+        '</span>' +
+        '<span class="theme-opt-copy">' +
+          '<span class="theme-opt-name">' + esc(isAr ? th.nameAr : th.nameEn) + '</span>' +
+          '<span class="theme-opt-desc">' + esc(isAr ? th.descAr : th.descEn) + '</span>' +
+        '</span>' +
+      '</button>';
+    }).join('');
+  }
+
   function applyChromeLang() {
     var lang = curLang();
     $$('[data-i18n]').forEach(function (el) {
@@ -318,6 +433,7 @@
       var open = menu.classList.contains('is-open');
       $('.hdr-menu-t', menuBtn).textContent = open ? tr('close') : tr('menu');
     }
+    renderThemePopover();
   }
 
   /* ---------- markup helpers ---------- */
@@ -491,7 +607,7 @@
         return '<div class="ft-col"><span class="cap paren">' + esc(s.city) + '</span>' + s.addr.map(function (a) { return '<span class="cap-r">' + esc(a) + '</span>'; }).join('') +
           '<span class="cap-r">' + esc(tr('localTime')) + ' <b class="clk num" data-tz="' + s.tz + '">--:--</b></span></div>';
       }).join('') +
-      '<div class="ft-col"><span class="cap paren">' + esc(tr('navHome')) + '</span><a class="cap-r ul" href="#home">' + esc(tr('navHome')) + '</a><a class="cap-r ul" href="#work">' + esc(tr('navWork')) + '</a><a class="cap-r ul" href="#about">' + esc(tr('navAbout')) + '</a><a class="cap-r ul" href="#lab">' + esc(tr('navLab')) + '</a><a class="cap-r ul" href="#platform">' + esc(tr('navPlatform')) + '</a><a class="cap-r ul" href="#journal">' + esc(tr('navJournal')) + '</a><a class="cap-r ul" href="#contact">' + esc(tr('navContact')) + '</a></div>' +
+      '<div class="ft-col"><span class="cap paren">' + esc(tr('navHome')) + '</span><a class="cap-r ul" href="#home">' + esc(tr('navHome')) + '</a><a class="cap-r ul" href="#work">' + esc(tr('navWork')) + '</a><a class="cap-r ul" href="#about">' + esc(tr('navAbout')) + '</a><a class="cap-r ul" href="#lab">' + esc(tr('navLab')) + '</a><a class="cap-r ul" href="#portal">' + esc(tr('navPortal')) + '</a><a class="cap-r ul" href="#platform">' + esc(tr('navPlatform')) + '</a><a class="cap-r ul" href="#journal">' + esc(tr('navJournal')) + '</a><a class="cap-r ul" href="#contact">' + esc(tr('navContact')) + '</a></div>' +
       '<div class="ft-col"><span class="cap paren">' + esc(tr('writeToUs')) + '</span><a class="ft-mail ul" href="mailto:' + S.EMAIL + '">' + S.EMAIL + '</a><span class="cap-r">' + esc(tr('activeWorkspace')) + ' \u2014 ' + esc(t.name) + '</span><span class="cap-r">EEMP Org \u2014 ' + esc(t.eempOrgId || 'Unassigned') + '</span></div>' +
       '</div>' +
       '<div class="ft-word" aria-label="EEMP Brand Studio" dir="ltr"><span class="ft-word-in lt" aria-hidden="true">' + word + '</span></div>' +
@@ -780,9 +896,22 @@
       heading('h1', 'h1', tr('platformHeading'), tr('platformLabel')) +
       '<div class="pl-hero-side" data-rv>' +
       '<p class="st">' + esc(tr('platformDek')) + '</p>' +
-      '<div class="est-cta-row"><a class="cap ul" href="#lab">' + esc(tr('openLabLink')) + '</a><a class="cap ul" href="#contact">' + esc(tr('openBriefLink')) + '</a></div>' +
+      '<div class="est-cta-row"><a class="cap ul" href="#portal">' + esc(tr('openPortalLink')) + '</a><a class="cap ul" href="#lab">' + esc(tr('openLabLink')) + '</a><a class="cap ul" href="#contact">' + esc(tr('openBriefLink')) + '</a></div>' +
       '</div></div>' +
       '<div id="plMount"></div>' +
+      '</section>';
+  };
+
+  T.portal = function () {
+    return '' +
+      '<section class="pl-hero wrap">' +
+      '<div class="pl-hero-head g12">' +
+      heading('h1', 'h1', tr('portalHeading'), tr('portalLabel')) +
+      '<div class="pl-hero-side" data-rv>' +
+      '<p class="st">' + esc(tr('portalDek')) + '</p>' +
+      '<div class="est-cta-row"><a class="cap ul" href="#platform">' + esc(tr('platformSetupLink')) + '</a><a class="cap ul" href="#lab">' + esc(tr('openLabLink')) + '</a></div>' +
+      '</div></div>' +
+      '<div id="portalMount"></div>' +
       '</section>';
   };
 
@@ -990,6 +1119,8 @@
         '<button class="pl-tab' + (platformState.tab === 'tenants' ? ' is-on' : '') + '" type="button" data-pltab="tenants">' + esc(tr('tabTenants')) + '</button>' +
         '<button class="pl-tab' + (platformState.tab === 'eemp' ? ' is-on' : '') + '" type="button" data-pltab="eemp">' + esc(tr('tabEemp')) + '</button>' +
         '<button class="pl-tab' + (platformState.tab === 'pipeline' ? ' is-on' : '') + '" type="button" data-pltab="pipeline">' + esc(tr('tabPipeline')) + '</button>' +
+        '<button class="pl-tab' + (platformState.tab === 'portal_admin' ? ' is-on' : '') + '" type="button" data-pltab="portal_admin">' + esc(tr('tabPortalAdmin')) + '</button>' +
+        '<button class="pl-tab' + (platformState.tab === 'export' ? ' is-on' : '') + '" type="button" data-pltab="export">' + esc(tr('tabBrandExport')) + '</button>' +
       '</div>';
 
     var feedbackHtml =
@@ -1225,10 +1356,99 @@
         '</div></div>';
     }
 
+    if (platformState.tab === 'portal_admin') {
+      var isAr = curLang() === 'ar';
+      var inviteRows = platformState.invites.length
+        ? platformState.invites.map(function (inv) {
+            return '<div class="pl-member-row">' +
+              '<div>' +
+                '<div style="font-size:18px">' + esc(inv.stakeholderName || inv.stakeholderEmail) + '</div>' +
+                '<div class="cap-r" style="color:var(--ink-2)">' + esc(inv.stakeholderEmail) + ' \u00b7 <span class="num">' + esc(inv.inviteCode) + '</span></div>' +
+              '</div>' +
+              '<span class="cap-r">' + esc(inv.stakeholderRole) + '</span>' +
+              '<span class="cap-r">' + esc(inv.status) + '</span>' +
+              '<div class="pl-trow-actions">' +
+                '<button class="cap-r ul" type="button" data-copy-invite="' + esc(inv.inviteCode) + '">' + (isAr ? 'نسخ الرابط' : 'Copy link') + '</button>' +
+                '<button class="cap-r ul" type="button" data-toggle-invite="' + esc(inv.inviteCode) + '" data-next-status="' + (inv.status === 'revoked' ? 'active' : 'revoked') + '" data-claimed-uid="' + esc(inv.claimedByUid || '') + '">' + (inv.status === 'revoked' ? (isAr ? 'تفعيل' : 'Restore') : (isAr ? 'إلغاء' : 'Revoke')) + '</button>' +
+                '<button class="cap-r ul" type="button" data-del-invite="' + esc(inv.inviteCode) + '" data-claimed-uid="' + esc(inv.claimedByUid || '') + '">' + (isAr ? 'حذف' : 'Remove') + '</button>' +
+              '</div></div>';
+          }).join('')
+        : '<p class="est-note" style="padding:12px 0">' + (isAr ? 'لا توجد دعوات لبوابة العملاء بعد. أنشئ دعوة أدناه لربط بريد العميل برمز دعوة موثّق.' : 'No client portal invitations yet. Invite a stakeholder email below to generate a verified portal code.') + '</p>';
+
+      var delivRows = platformState.deliverables.length
+        ? platformState.deliverables.map(function (d) {
+            return '<div class="pl-member-row">' +
+              '<div>' +
+                '<div style="font-size:18px"><strong class="num">' + esc(d.milestoneCode) + '</strong> \u2014 ' + esc(d.title) + '</div>' +
+                '<div class="cap-r" style="color:var(--ink-2)">' + esc(d.phase) + ' \u00b7 ' + esc(d.version) + (d.signOffByName ? ' \u00b7 ' + (isAr ? 'توقيع: ' : 'Signed: ') + esc(d.signOffByName) : '') + '</div>' +
+              '</div>' +
+              '<span class="cap-r">' + esc(d.dueDate || '\u2014') + '</span>' +
+              '<span class="cap-r">' + esc(d.status) + '</span>' +
+              '<div class="pl-trow-actions">' +
+                (d.status === 'in_progress' ? '<button class="cap-r ul" type="button" data-review-deliv="' + esc(d.id) + '">' + (isAr ? 'إرسال للمراجعة' : 'Send to review') + '</button>' : '') +
+                '<button class="cap-r ul" type="button" data-del-deliv="' + esc(d.id) + '">' + (isAr ? 'حذف' : 'Delete') + '</button>' +
+              '</div></div>';
+          }).join('')
+        : '<p class="est-note" style="padding:12px 0">' + (isAr ? 'لا توجد مخرجات منشورة في بوابة العملاء لهذا المستأجر بعد.' : 'No deliverables published to this tenant\u2019s Client Portal yet.') + '</p>';
+
+      bodyHtml =
+        '<div class="pl-section"><div class="pl-grid g12">' +
+          '<div class="pl-col-6a">' +
+            '<div class="pl-card">' +
+              '<div class="pl-card-head"><h2 class="disp pl-card-title">' + (isAr ? 'دعوات أصحاب المصلحة (بوابة العملاء)' : 'Client Portal Stakeholder Invites') + '</h2><a class="cap-r ul" href="#portal">' + esc(tr('openPortalLink')) + '</a></div>' +
+              '<div>' + inviteRows + '</div>' +
+              '<form class="pl-form" id="plInviteStakeholderForm">' +
+                '<div class="pl-form-3">' +
+                  '<label class="ba-field"><span class="cap">' + (isAr ? 'اسم العميل' : 'Stakeholder name') + '</span><input class="ba-in" name="stakeholderName" required maxlength="100" placeholder="' + (isAr ? 'مثال: سارة المنصور' : 'e.g. Sara Al-Mansour') + '"></label>' +
+                  '<label class="ba-field"><span class="cap">' + (isAr ? 'البريد الإلكتروني' : 'Verified email') + '</span><input class="ba-in" type="email" name="stakeholderEmail" required maxlength="160" placeholder="client@company.com"></label>' +
+                  '<label class="ba-field"><span class="cap">' + (isAr ? 'الصلاحية' : 'Role') + '</span><select class="pl-select" name="stakeholderRole"><option value="approver">' + (isAr ? 'معتمد مراحل (Approver)' : 'Approver (Sign-Off)') + '</option><option value="executive">' + (isAr ? 'تنفيذي (Executive)' : 'Executive (Sign-Off)') + '</option><option value="reviewer">' + (isAr ? 'مراجع فقط (Reviewer)' : 'Reviewer (Read Only)') + '</option></select></label>' +
+                '</div>' +
+                '<div class="pl-actions">' +
+                  '<button class="ab ab-pill" type="submit"' + (!live ? ' disabled' : '') + '><span class="ab-t">' + (isAr ? 'إنشاء دعوة بوابة عميل' : 'Create stakeholder invite') + '</span><span class="ab-i" aria-hidden="true">' + ARR + ARR + '</span></button>' +
+                  (!live ? '<span class="cap-r" style="color:var(--ink-2)">' + (isAr ? 'سجّل الدخول واختر مستأجراً أولاً' : 'Sign in & select a live tenant first') + '</span>' : '') +
+                '</div>' +
+              '</form>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="pl-col-6b">' +
+            '<div class="pl-card">' +
+              '<div class="pl-card-head"><h2 class="disp pl-card-title">' + (isAr ? 'مخرجات ومراحل البوابة' : 'Portal Deliverables & Milestones') + '</h2>' +
+                (live ? '<button class="est-ctrl-btn" type="button" id="plSeedDelivsBtn">' + (isAr ? 'تحميل 4 مراحل نموذجية' : 'Load 4 sample milestones') + '</button>' : '<span class="cap-r num">' + pad(platformState.deliverables.length) + '</span>') +
+              '</div>' +
+              '<div>' + delivRows + '</div>' +
+              '<form class="pl-form" id="plCreateDelivForm">' +
+                '<div class="pl-form-3">' +
+                  '<label class="ba-field"><span class="cap">' + (isAr ? 'الرمز' : 'Code') + '</span><input class="ba-in" name="milestoneCode" value="M' + (platformState.deliverables.length + 1) + '" maxlength="24" required></label>' +
+                  '<label class="ba-field"><span class="cap">' + (isAr ? 'المرحلة' : 'Phase') + '</span><select class="pl-select" name="phase"><option value="discovery">Discovery</option><option value="identity" selected>Identity</option><option value="production">Production</option><option value="launch">Launch</option></select></label>' +
+                  '<label class="ba-field"><span class="cap">' + (isAr ? 'الإصدار' : 'Version') + '</span><input class="ba-in" name="version" value="v1.0" maxlength="24"></label>' +
+                '</div>' +
+                '<div class="pl-form-2">' +
+                  '<label class="ba-field"><span class="cap">' + (isAr ? 'عنوان المخرج' : 'Deliverable title') + '</span><input class="ba-in" name="title" required maxlength="140" placeholder="' + (isAr ? 'مثال: دليل الهوية البصرية الكامل' : 'e.g. Visual Identity & Guidelines') + '"></label>' +
+                  '<label class="ba-field"><span class="cap">' + (isAr ? 'تاريخ الاستحقاق' : 'Due date') + '</span><input class="ba-in" type="date" name="dueDate" value="2027-02-15"></label>' +
+                '</div>' +
+                '<label class="ba-field"><span class="cap">' + (isAr ? 'ملخص المراجعة' : 'Review summary') + '</span><input class="ba-in" name="summary" maxlength="600" placeholder="' + (isAr ? 'وصف مختصر لما سيراجعه العميل ويوقّع عليه...' : 'Brief description of what stakeholders should review & approve...') + '"></label>' +
+                '<div class="pl-actions">' +
+                  '<button class="est-ctrl-btn is-active-dark" type="submit"' + (!live ? ' disabled' : '') + '>' + (isAr ? 'نشر المخرج للمراجعة' : 'Publish deliverable for sign-off') + '</button>' +
+                '</div>' +
+              '</form>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="margin-top:28px" id="plAccountMount"></div>' +
+        '</div>';
+    } else if (platformState.tab === 'export') {
+      bodyHtml = '<div class="pl-section"><div id="plExportMount"></div></div>';
+    }
+
     unmountPlatformCharts(root);
+    unmountTenantAccountPanel(root);
+    unmountTenantBrandExport(root);
     root.innerHTML = authBarHtml + kpisHtml + tabsHtml + feedbackHtml + bodyHtml;
     wirePlatformEvents(root);
     if (platformState.tab === 'analytics') mountPlatformCharts(root);
+    if (platformState.tab === 'portal_admin') mountTenantAccountPanel(root);
+    if (platformState.tab === 'export') mountTenantBrandExport(root);
   }
 
   function wirePlatformEvents(root) {
@@ -1603,6 +1823,137 @@
         });
       });
     });
+
+    // Portal stakeholder invites & deliverables admin
+    var inviteForm = $('#plInviteStakeholderForm', root);
+    if (inviteForm && hasLiveTenant()) {
+      inviteForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (!api) return;
+        var fd = new FormData(inviteForm);
+        platformState.error = '';
+        api.createPortalInvite(t.id, t.name, {
+          stakeholderName: fd.get('stakeholderName'),
+          stakeholderEmail: fd.get('stakeholderEmail'),
+          stakeholderRole: fd.get('stakeholderRole')
+        }).then(function (created) {
+          platformState.notice = (curLang() === 'ar' ? 'تم إنشاء دعوة بوابة العميل: ' : 'Created Client Portal invite: ') + created.inviteCode;
+          return loadTenantDetails(t.id).then(function () { renderPlatformContent(root); });
+        }).catch(function (err) {
+          platformState.error = parseFirebaseErr(err);
+          renderPlatformContent(root);
+        });
+      });
+    }
+
+    $$('[data-copy-invite]', root).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var code = btn.getAttribute('data-copy-invite');
+        var url = location.origin + location.pathname + '#portal/' + code;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(function () {
+            btn.textContent = curLang() === 'ar' ? 'تم النسخ' : 'Copied';
+            setTimeout(function () { btn.textContent = curLang() === 'ar' ? 'نسخ الرابط' : 'Copy link'; }, 2000);
+          });
+        }
+      });
+    });
+
+    $$('[data-toggle-invite]', root).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!api || !hasLiveTenant()) return;
+        api.updatePortalInvite(
+          btn.getAttribute('data-toggle-invite'),
+          { status: btn.getAttribute('data-next-status') },
+          t.id,
+          btn.getAttribute('data-claimed-uid') || ''
+        ).then(function () {
+          return loadTenantDetails(t.id).then(function () { renderPlatformContent(root); });
+        }).catch(function (err) {
+          platformState.error = parseFirebaseErr(err);
+          renderPlatformContent(root);
+        });
+      });
+    });
+
+    $$('[data-del-invite]', root).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!api || !hasLiveTenant()) return;
+        api.deletePortalInvite(
+          btn.getAttribute('data-del-invite'),
+          t.id,
+          btn.getAttribute('data-claimed-uid') || ''
+        ).then(function () {
+          return loadTenantDetails(t.id).then(function () { renderPlatformContent(root); });
+        }).catch(function (err) {
+          platformState.error = parseFirebaseErr(err);
+          renderPlatformContent(root);
+        });
+      });
+    });
+
+    var seedDelivsBtn = $('#plSeedDelivsBtn', root);
+    if (seedDelivsBtn && hasLiveTenant()) {
+      seedDelivsBtn.addEventListener('click', function () {
+        if (!api) return;
+        seedDelivsBtn.disabled = true;
+        api.seedSampleDeliverables(t.id).then(function (list) {
+          platformState.notice = (curLang() === 'ar' ? 'تم نشر ' : 'Published ') + list.length + (curLang() === 'ar' ? ' مراحل نموذجية في بوابة العملاء.' : ' sample milestones to the Client Portal.');
+          return loadTenantDetails(t.id).then(function () { renderPlatformContent(root); });
+        }).catch(function (err) {
+          platformState.error = parseFirebaseErr(err);
+          renderPlatformContent(root);
+        });
+      });
+    }
+
+    var createDelivForm = $('#plCreateDelivForm', root);
+    if (createDelivForm && hasLiveTenant()) {
+      createDelivForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (!api) return;
+        var fd = new FormData(createDelivForm);
+        api.createDeliverable(t.id, {
+          milestoneCode: fd.get('milestoneCode'),
+          phase: fd.get('phase'),
+          version: fd.get('version'),
+          title: fd.get('title'),
+          dueDate: fd.get('dueDate'),
+          summary: fd.get('summary'),
+          status: 'in_review'
+        }).then(function () {
+          platformState.notice = curLang() === 'ar' ? 'تم نشر المخرج في بوابة العملاء.' : 'Published deliverable to Client Portal.';
+          return loadTenantDetails(t.id).then(function () { renderPlatformContent(root); });
+        }).catch(function (err) {
+          platformState.error = parseFirebaseErr(err);
+          renderPlatformContent(root);
+        });
+      });
+    }
+
+    $$('[data-review-deliv]', root).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!api || !hasLiveTenant()) return;
+        api.updateDeliverable(t.id, btn.getAttribute('data-review-deliv'), { status: 'in_review' }).then(function () {
+          return loadTenantDetails(t.id).then(function () { renderPlatformContent(root); });
+        }).catch(function (err) {
+          platformState.error = parseFirebaseErr(err);
+          renderPlatformContent(root);
+        });
+      });
+    });
+
+    $$('[data-del-deliv]', root).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!api || !hasLiveTenant()) return;
+        api.deleteDeliverable(t.id, btn.getAttribute('data-del-deliv')).then(function () {
+          return loadTenantDetails(t.id).then(function () { renderPlatformContent(root); });
+        }).catch(function (err) {
+          platformState.error = parseFirebaseErr(err);
+          renderPlatformContent(root);
+        });
+      });
+    });
   }
 
   /* ================= ROUTER ================= */
@@ -1612,6 +1963,9 @@
     if (h === 'work') return { name: 'work' };
     if (h === 'about' || h === 'studio') return { name: 'about' };
     if (h === 'lab' || h === 'creative' || h === 'layers' || h === 'video') return { name: 'lab' };
+    if (h === 'portal' || h === 'client-portal') return { name: 'portal', inviteCode: '' };
+    var pm = h.match(/^portal\/([A-Za-z0-9_-]+)$/);
+    if (pm) return { name: 'portal', inviteCode: pm[1] };
     if (h === 'platform' || h === 'tenants' || h === 'eemp') return { name: 'platform' };
     if (h === 'journal') return { name: 'journal' };
     var jm = h.match(/^journal\/([\w-]+)$/);
@@ -1629,6 +1983,7 @@
     if (r.name === 'work') return [tr('workLabel'), tr('navWork')];
     if (r.name === 'about') return [tr('navAbout'), tr('estLabel')];
     if (r.name === 'lab') return [tr('labLabel'), tr('navLab')];
+    if (r.name === 'portal') return [tr('portalLabel'), tr('navPortal')];
     if (r.name === 'platform') return [tr('platformLabel'), tr('navPlatform')];
     if (r.name === 'journal') return [tr('journalLabel'), tr('navJournal')];
     if (r.name === 'contact') return [tr('navContact'), tr('startBrief')];
@@ -1640,6 +1995,7 @@
       work: tr('navWork'),
       about: tr('navAbout'),
       lab: tr('labLabel'),
+      portal: tr('portalLabel'),
       platform: tr('platformLabel'),
       journal: tr('navJournal'),
       contact: tr('navContact')
@@ -2087,10 +2443,19 @@
     cleanups.push(function () { unmountCreativeLab(view); });
   };
 
+  INIT.portal = function (r) {
+    mountClientPortal(view, r && r.inviteCode ? r.inviteCode : '');
+    cleanups.push(function () { unmountClientPortal(view); });
+  };
+
   INIT.platform = function () {
     var mountEl = $('#plMount', view);
     if (mountEl) renderPlatformContent(mountEl);
-    cleanups.push(function () { unmountPlatformCharts(view); });
+    cleanups.push(function () {
+      unmountPlatformCharts(view);
+      unmountTenantAccountPanel(view);
+      unmountTenantBrandExport(view);
+    });
   };
 
   INIT.about = function () {
@@ -2827,7 +3192,49 @@
     forceHooks = true;
   });
   menu.addEventListener('click', function (e) { if (e.target.closest('a')) setTimeout(closeMenu, 30); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeMenu(); setHover(null); } });
+  /* ---------- theme templates popover (Dark, Transparent, Sand, Cobalt, Editorial) ---------- */
+  var themeWrap = $('#themeWrap'), themeBtn = $('#themeBtn'), themePop = $('#themePop'), mobileThemeCycle = $('#mobileThemeCycle');
+  function closeThemePop() {
+    if (!themePop || !themePop.classList.contains('is-open')) return;
+    themePop.classList.remove('is-open');
+    if (themeBtn) themeBtn.setAttribute('aria-expanded', 'false');
+  }
+  if (themeBtn && themePop) {
+    renderThemePopover();
+    themeBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = !themePop.classList.contains('is-open');
+      if (open) renderThemePopover();
+      themePop.classList.toggle('is-open', open);
+      themeBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    themePop.addEventListener('click', function (e) {
+      var pick = e.target.closest('[data-theme-pick]');
+      if (!pick) return;
+      if (window.EEMP_THEME) window.EEMP_THEME.setTheme(pick.getAttribute('data-theme-pick'));
+      closeThemePop();
+    });
+    document.addEventListener('click', function (e) {
+      if (themeWrap && !themeWrap.contains(e.target)) closeThemePop();
+    });
+  }
+  if (mobileThemeCycle) {
+    mobileThemeCycle.addEventListener('click', function () {
+      if (window.EEMP_THEME) window.EEMP_THEME.cycleTheme();
+    });
+  }
+  window.addEventListener('eemp-theme-change', function () {
+    renderThemePopover();
+    applyTenantBranding();
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      closeMenu();
+      closeThemePop();
+      setHover(null);
+    }
+  });
 
   /* ---------- language switch (Arabic first, English second) ---------- */
   $$('.lang-btn[data-lang]').forEach(function (btn) {
@@ -2857,6 +3264,7 @@
       return {
         route: curRoute && curRoute.name,
         lang: curLang(),
+        theme: window.EEMP_THEME ? window.EEMP_THEME.getTheme() : 'editorial',
         busy: busy,
         activeTenant: activeTenant().slug,
         signedIn: !!platformState.user

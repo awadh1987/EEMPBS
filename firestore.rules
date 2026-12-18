@@ -24,6 +24,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function callerEmail() {
+      return isSignedIn() && request.auth.token.email is string
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -44,6 +50,18 @@ service cloud.firestore {
       return u is string && u.size() <= 240 && (u.size() == 0 || u.matches('^https://[a-zA-Z0-9.\\-/:_%?=&]+$'));
     }
 
+    function isValidAvatarData(a) {
+      return a is string && a.size() <= 36000 && (
+        a.size() == 0 ||
+        a.matches('^https://[a-zA-Z0-9.\\-/:_%?=&]+$') ||
+        a.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+      );
+    }
+
+    function isValidEmailStr(e) {
+      return e is string && e.size() >= 3 && e.size() <= 160 && e.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
     function isAdmin() {
       return isVerified() && (
         request.auth.token.email == 'awadh.a.1987@gmail.com' ||
@@ -51,7 +69,7 @@ service cloud.firestore {
       );
     }
 
-    // Master Gate helpers for multi-tenant isolation
+    // Master Gate helpers for multi-tenant & client portal isolation
     function tenantExists(tenantId) {
       return exists(/databases/$(database)/documents/tenants/$(tenantId));
     }
@@ -67,6 +85,17 @@ service cloud.firestore {
         get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.status == 'active';
     }
 
+    function isActivePortalStakeholder(tenantId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/tenants/$(tenantId)/portalMembers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)/portalMembers/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isPortalApprover(tenantId) {
+      return isActivePortalStakeholder(tenantId) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)/portalMembers/$(request.auth.uid)).data.role in ['approver', 'executive'];
+    }
+
     function canManageTenant(tenantId) {
       return isAdmin() || isTenantOwner(tenantId);
     }
@@ -76,6 +105,110 @@ service cloud.firestore {
     }
 
     // ---------- Entity Validation Blueprints (Anti-Update-Gap) ----------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'jobTitle', 'company', 'phone', 'bio',
+          'avatarData', 'preferredLang', 'preferredTheme', 'accountType',
+          'emailNotifications', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'displayName', 'jobTitle', 'company', 'phone', 'bio',
+          'avatarData', 'preferredLang', 'preferredTheme', 'accountType',
+          'emailNotifications', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.jobTitle is string && data.jobTitle.size() <= 100 &&
+        data.company is string && data.company.size() <= 120 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.bio is string && data.bio.size() <= 400 &&
+        isValidAvatarData(data.avatarData) &&
+        data.preferredLang in ['ar', 'en'] &&
+        data.preferredTheme in ['editorial', 'dark', 'transparent', 'sand', 'cobalt'] &&
+        data.accountType in ['client', 'tenant_member'] &&
+        data.emailNotifications is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPortalInvite(data, inviteCode) {
+      return data.keys().hasAll([
+          'inviteCode', 'tenantId', 'tenantName', 'ownerId',
+          'stakeholderName', 'stakeholderEmail', 'stakeholderRole',
+          'status', 'claimedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'inviteCode', 'tenantId', 'tenantName', 'ownerId',
+          'stakeholderName', 'stakeholderEmail', 'stakeholderRole',
+          'status', 'claimedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.inviteCode == inviteCode &&
+        data.inviteCode.size() >= 6 && data.inviteCode.size() <= 64 &&
+        isValidId(data.tenantId) &&
+        data.tenantName is string && data.tenantName.size() >= 2 && data.tenantName.size() <= 100 &&
+        isValidId(data.ownerId) &&
+        data.stakeholderName is string && data.stakeholderName.size() >= 1 && data.stakeholderName.size() <= 100 &&
+        isValidEmailStr(data.stakeholderEmail) &&
+        data.stakeholderEmail == data.stakeholderEmail.lower() &&
+        data.stakeholderRole in ['approver', 'reviewer', 'executive'] &&
+        data.status in ['pending', 'active', 'revoked'] &&
+        isValidOptionalCode(data.claimedByUid, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPortalStakeholderMember(data, tenantId, memberId) {
+      return data.keys().hasAll([
+          'tenantId', 'userId', 'inviteCode', 'displayName',
+          'role', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'userId', 'inviteCode', 'displayName',
+          'role', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.tenantId == tenantId &&
+        data.userId == memberId &&
+        isValidId(data.inviteCode) && data.inviteCode.size() >= 6 && data.inviteCode.size() <= 64 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['approver', 'reviewer', 'executive'] &&
+        data.status in ['active', 'revoked'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeliverable(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'ownerId', 'milestoneCode', 'title', 'phase',
+          'deliverableType', 'version', 'dueDate', 'summary', 'previewUrl',
+          'status', 'signOffByUid', 'signOffByName', 'signOffNote',
+          'signedOffAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'ownerId', 'milestoneCode', 'title', 'phase',
+          'deliverableType', 'version', 'dueDate', 'summary', 'previewUrl',
+          'status', 'signOffByUid', 'signOffByName', 'signOffNote',
+          'signedOffAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerId) &&
+        data.milestoneCode is string && data.milestoneCode.size() >= 1 && data.milestoneCode.size() <= 24 &&
+        data.milestoneCode.matches('^[a-zA-Z0-9_\\-\\.]+$') &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.phase in ['discovery', 'identity', 'production', 'launch'] &&
+        data.deliverableType in ['brand_guidelines', 'visual_identity', 'campaign_assets', 'digital_flagship', 'motion_film'] &&
+        data.version is string && data.version.size() >= 1 && data.version.size() <= 24 &&
+        data.dueDate is string && data.dueDate.size() <= 24 &&
+        data.summary is string && data.summary.size() <= 1200 &&
+        isValidHttpsUrl(data.previewUrl) &&
+        data.status in ['in_progress', 'in_review', 'changes_requested', 'approved'] &&
+        isValidOptionalCode(data.signOffByUid, 128) &&
+        data.signOffByName is string && data.signOffByName.size() <= 100 &&
+        data.signOffNote is string && data.signOffNote.size() <= 600 &&
+        data.signedOffAt is string && data.signedOffAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidTenantWorkspace(data) {
       return data.keys().hasAll([
           'ownerId', 'slug', 'name', 'specialty', 'tagline',
@@ -223,10 +356,104 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
+    // ---------- Owner-Isolated User Account Profiles (PII Protected) ----------
+    match /userProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId || isAdmin()
+      );
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == userId &&
+            // Action: Update own account profile & preferences
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'jobTitle', 'company', 'phone', 'bio',
+              'avatarData', 'preferredLang', 'preferredTheme',
+              'accountType', 'emailNotifications', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Client Portal Invitations (Stakeholder Onboarding) ----------
+    match /portalInvites/{inviteCode} {
+      allow get: if isVerified() && isValidId(inviteCode) && (
+        existing().ownerId == request.auth.uid ||
+        existing().claimedByUid == request.auth.uid ||
+        existing().stakeholderEmail == callerEmail() ||
+        isAdmin()
+      );
+      allow list: if isVerified() && (
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.claimedByUid == request.auth.uid ||
+        resource.data.stakeholderEmail == callerEmail() ||
+        isAdmin()
+      );
+      allow create: if isVerified() &&
+        isValidId(inviteCode) &&
+        isValidPortalInvite(incoming(), inviteCode) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().claimedByUid == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        canManageTenant(incoming().tenantId);
+      allow update: if isVerified() &&
+        isValidId(inviteCode) &&
+        isValidPortalInvite(incoming(), inviteCode) &&
+        incoming().inviteCode == existing().inviteCode &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().stakeholderEmail == existing().stakeholderEmail &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Action: Tenant Owner manages invite role or revokes/restores status
+            canManageTenant(existing().tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'stakeholderName', 'stakeholderRole', 'status', 'tenantName', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Action: Invited Stakeholder claims pending invite
+            existing().status == 'pending' &&
+            existing().claimedByUid == '' &&
+            existing().stakeholderEmail == callerEmail() &&
+            incoming().status == 'active' &&
+            incoming().claimedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'claimedByUid', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(inviteCode) && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+    }
+
     // ---------- Multi-Tenant Workspaces ----------
     match /tenants/{tenantId} {
       allow get: if isVerified() && isValidId(tenantId) && (
-        existing().ownerId == request.auth.uid || isAdmin() || isActiveTenantMember(tenantId)
+        existing().ownerId == request.auth.uid ||
+        isAdmin() ||
+        isActiveTenantMember(tenantId) ||
+        isActivePortalStakeholder(tenantId)
       );
       allow list: if isVerified() && (
         resource.data.ownerId == request.auth.uid || isAdmin()
@@ -261,7 +488,7 @@ service cloud.firestore {
         existing().ownerId == request.auth.uid || isAdmin()
       );
 
-      // Subcollection: Tenant Members (RBAC)
+      // Subcollection: Tenant Members (Internal Studio RBAC)
       match /members/{memberId} {
         allow get: if isVerified() && isValidId(tenantId) && isValidId(memberId) && (
           request.auth.uid == memberId || canManageTenant(tenantId)
@@ -291,6 +518,109 @@ service cloud.firestore {
             'displayName', 'role', 'status', 'updatedAt'
           ]);
         allow delete: if isVerified() && isValidId(tenantId) && isValidId(memberId) &&
+          canManageTenant(tenantId);
+      }
+
+      // Subcollection: Invited Client Portal Stakeholders (Master Gate)
+      match /portalMembers/{memberId} {
+        allow get: if isVerified() && isValidId(tenantId) && isValidId(memberId) && (
+          request.auth.uid == memberId || canManageTenant(tenantId)
+        );
+        allow list: if isVerified() && isValidId(tenantId) &&
+          resource.data.tenantId == tenantId &&
+          (resource.data.userId == request.auth.uid || canManageTenant(tenantId));
+        allow create: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(memberId) &&
+          isValidPortalStakeholderMember(incoming(), tenantId, memberId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            canManageTenant(tenantId) ||
+            (
+              // Action: Invited stakeholder activates membership backed by verified PortalInvite
+              request.auth.uid == memberId &&
+              incoming().status == 'active' &&
+              exists(/databases/$(database)/documents/portalInvites/$(incoming().inviteCode)) &&
+              get(/databases/$(database)/documents/portalInvites/$(incoming().inviteCode)).data.tenantId == tenantId &&
+              get(/databases/$(database)/documents/portalInvites/$(incoming().inviteCode)).data.stakeholderEmail == callerEmail() &&
+              get(/databases/$(database)/documents/portalInvites/$(incoming().inviteCode)).data.stakeholderRole == incoming().role &&
+              get(/databases/$(database)/documents/portalInvites/$(incoming().inviteCode)).data.status in ['pending', 'active']
+            )
+          );
+        allow update: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(memberId) &&
+          isValidPortalStakeholderMember(incoming(), tenantId, memberId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().userId == existing().userId &&
+          incoming().inviteCode == existing().inviteCode &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (
+              // Action: Tenant owner updates stakeholder role or revokes/restores portal access
+              canManageTenant(tenantId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'role', 'status', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isVerified() && isValidId(tenantId) && isValidId(memberId) &&
+          canManageTenant(tenantId);
+      }
+
+      // Subcollection: Client Portal Deliverables & Milestone Sign-Offs
+      match /deliverables/{deliverableId} {
+        allow get: if isVerified() && isValidId(tenantId) && isValidId(deliverableId) && (
+          canAccessTenant(tenantId) || isActivePortalStakeholder(tenantId)
+        );
+        allow list: if isVerified() && isValidId(tenantId) &&
+          resource.data.tenantId == tenantId && (
+            canAccessTenant(tenantId) || isActivePortalStakeholder(tenantId)
+          );
+        allow create: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(deliverableId) &&
+          isValidDeliverable(incoming(), tenantId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canManageTenant(tenantId);
+        allow update: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(deliverableId) &&
+          isValidDeliverable(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (
+              // Tier 1: Tenant owner updates deliverable metadata & review readiness (unlocked states)
+              canManageTenant(tenantId) &&
+              existing().status != 'approved' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'milestoneCode', 'title', 'phase', 'deliverableType', 'version',
+                'dueDate', 'summary', 'previewUrl', 'status', 'updatedAt'
+              ])
+            ) ||
+            (
+              // Tier 2: Active invited stakeholder (approver/executive) signs off or requests revisions
+              isPortalApprover(tenantId) &&
+              existing().status in ['in_review', 'changes_requested'] &&
+              incoming().status in ['approved', 'changes_requested'] &&
+              incoming().signOffByUid == request.auth.uid &&
+              incoming().signOffByName.size() >= 1 &&
+              incoming().signedOffAt.size() >= 8 &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'signOffByUid', 'signOffByName', 'signOffNote', 'signedOffAt', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isVerified() && isValidId(tenantId) && isValidId(deliverableId) &&
           canManageTenant(tenantId);
       }
 

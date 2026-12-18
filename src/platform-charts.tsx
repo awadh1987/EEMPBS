@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import {
   Area,
@@ -486,9 +486,24 @@ function PlatformAnalyticsDeck({
 }: PlatformChartsProps) {
   const [range, setRange] = useState<6 | 12>(12);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() =>
+    document.documentElement.classList.contains('dark')
+  );
   const c = RC_COPY[lang];
 
-  const accent = safeAccentColor(tenant.accentColor);
+  useEffect(() => {
+    const syncTheme = () => setIsDarkTheme(document.documentElement.classList.contains('dark'));
+    window.addEventListener('eemp-theme-change', syncTheme);
+    return () => window.removeEventListener('eemp-theme-change', syncTheme);
+  }, []);
+
+  const rawAccent = safeAccentColor(tenant.accentColor);
+  const accent = isDarkTheme && rawAccent.toUpperCase() === '#221F20' ? '#EDE6E2' : rawAccent;
+  const gridStroke = isDarkTheme ? 'rgba(237,230,226,0.14)' : 'rgba(34,31,32,0.12)';
+  const tickInk = isDarkTheme ? 'rgba(237,230,226,0.72)' : 'rgba(34,31,32,0.64)';
+  const tickMuted = isDarkTheme ? 'rgba(237,230,226,0.52)' : 'rgba(34,31,32,0.45)';
+  const tickStrong = isDarkTheme ? '#EDE6E2' : '#221F20';
+  const cursorFill = isDarkTheme ? 'rgba(237,230,226,0.06)' : 'rgba(34,31,32,0.05)';
   const { monthly, bySource } = useMemo(
     () => buildTenantAnalytics(tenant, briefs, range, sourceFilter, lang),
     [tenant, briefs, range, sourceFilter, lang]
@@ -655,19 +670,19 @@ function PlatformAnalyticsDeck({
             <div className="rc-chart-box" dir="ltr" style={{ height: 310 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={monthly} margin={{ top: 12, right: 10, left: -12, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 4" vertical={false} stroke="rgba(34,31,32,0.12)" />
+                  <CartesianGrid strokeDasharray="3 4" vertical={false} stroke={gridStroke} />
                   <XAxis
                     dataKey="month"
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: 'rgba(34,31,32,0.64)', fontSize: 11, fontFamily: 'IBM Plex Sans Arabic, Instrument Sans, sans-serif' }}
+                    tick={{ fill: tickInk, fontSize: 11, fontFamily: 'IBM Plex Sans Arabic, Instrument Sans, sans-serif' }}
                   />
                   <YAxis
                     yAxisId="left"
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v) => `$${v}k`}
-                    tick={{ fill: 'rgba(34,31,32,0.64)', fontSize: 11, fontFamily: 'Instrument Sans, sans-serif' }}
+                    tick={{ fill: tickInk, fontSize: 11, fontFamily: 'Instrument Sans, sans-serif' }}
                   />
                   <YAxis
                     yAxisId="right"
@@ -675,9 +690,9 @@ function PlatformAnalyticsDeck({
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v) => `$${v}k`}
-                    tick={{ fill: 'rgba(34,31,32,0.45)', fontSize: 11, fontFamily: 'Instrument Sans, sans-serif' }}
+                    tick={{ fill: tickMuted, fontSize: 11, fontFamily: 'Instrument Sans, sans-serif' }}
                   />
-                  <Tooltip content={<RevenueTooltip lang={lang} />} cursor={{ fill: 'rgba(34,31,32,0.05)' }} />
+                  <Tooltip content={<RevenueTooltip lang={lang} />} cursor={{ fill: cursorFill }} />
                   <Bar
                     yAxisId="left"
                     dataKey="recognizedK"
@@ -741,29 +756,29 @@ function PlatformAnalyticsDeck({
                       <stop offset="95%" stopColor={accent} stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 4" vertical={false} stroke="rgba(34,31,32,0.12)" />
+                  <CartesianGrid strokeDasharray="3 4" vertical={false} stroke={gridStroke} />
                   <XAxis
                     dataKey="month"
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: 'rgba(34,31,32,0.64)', fontSize: 11, fontFamily: 'IBM Plex Sans Arabic, Instrument Sans, sans-serif' }}
+                    tick={{ fill: tickInk, fontSize: 11, fontFamily: 'IBM Plex Sans Arabic, Instrument Sans, sans-serif' }}
                   />
                   <YAxis
                     domain={[0, 100]}
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v) => `${v}%`}
-                    tick={{ fill: 'rgba(34,31,32,0.64)', fontSize: 11, fontFamily: 'Instrument Sans, sans-serif' }}
+                    tick={{ fill: tickInk, fontSize: 11, fontFamily: 'Instrument Sans, sans-serif' }}
                   />
                   <Tooltip content={<ConversionTooltip lang={lang} />} />
                   <ReferenceLine
                     y={65}
-                    stroke="rgba(34,31,32,0.38)"
+                    stroke={tickMuted}
                     strokeDasharray="3 4"
                     label={{
                       value: c.targetLabel,
                       position: 'insideTopRight',
-                      fill: 'rgba(34,31,32,0.52)',
+                      fill: tickInk,
                       fontSize: 10,
                       fontFamily: 'IBM Plex Sans Arabic, Instrument Sans, sans-serif',
                     }}
@@ -804,13 +819,13 @@ function PlatformAnalyticsDeck({
             <div className="rc-chart-box" dir="ltr" style={{ height: 220 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={bySource} layout="vertical" margin={{ top: 4, right: 20, left: 10, bottom: 4 }}>
-                  <CartesianGrid strokeDasharray="3 4" horizontal={false} stroke="rgba(34,31,32,0.12)" />
+                  <CartesianGrid strokeDasharray="3 4" horizontal={false} stroke={gridStroke} />
                   <XAxis
                     type="number"
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(v) => `$${v}k`}
-                    tick={{ fill: 'rgba(34,31,32,0.64)', fontSize: 11, fontFamily: 'Instrument Sans, sans-serif' }}
+                    tick={{ fill: tickInk, fontSize: 11, fontFamily: 'Instrument Sans, sans-serif' }}
                   />
                   <YAxis
                     type="category"
@@ -818,9 +833,9 @@ function PlatformAnalyticsDeck({
                     width={115}
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: '#221F20', fontSize: 11.5, fontFamily: 'IBM Plex Sans Arabic, Instrument Sans, sans-serif' }}
+                    tick={{ fill: tickStrong, fontSize: 11.5, fontFamily: 'IBM Plex Sans Arabic, Instrument Sans, sans-serif' }}
                   />
-                  <Tooltip content={<SourceTooltip lang={lang} />} cursor={{ fill: 'rgba(34,31,32,0.05)' }} />
+                  <Tooltip content={<SourceTooltip lang={lang} />} cursor={{ fill: cursorFill }} />
                   <Bar dataKey="revenueK" fill={accent} radius={[0, 3, 3, 0]} barSize={22} />
                 </BarChart>
               </ResponsiveContainer>

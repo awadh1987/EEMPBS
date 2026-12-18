@@ -415,16 +415,356 @@
         "eempRef",
         "createdAt"
       ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner-isolated user account profile containing display info, avatar image data, contact fields, and theme/language preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "jobTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "company": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "avatarData": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 36000,
+          "description": "Optional compact cropped JPEG/PNG/WebP data URI or HTTPS avatar URL."
+        },
+        "preferredLang": {
+          "type": "string",
+          "enum": ["ar", "en"]
+        },
+        "preferredTheme": {
+          "type": "string",
+          "enum": ["editorial", "dark", "transparent", "sand", "cobalt"]
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["client", "tenant_member"]
+        },
+        "emailNotifications": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "jobTitle",
+        "company",
+        "phone",
+        "bio",
+        "avatarData",
+        "preferredLang",
+        "preferredTheme",
+        "accountType",
+        "emailNotifications",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PortalInvite": {
+      "title": "PortalInvite",
+      "description": "Invitation granting a specific stakeholder email access to a tenant client portal.",
+      "type": "object",
+      "properties": {
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tenantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stakeholderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "stakeholderEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "stakeholderRole": {
+          "type": "string",
+          "enum": ["approver", "reviewer", "executive"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "active", "revoked"]
+        },
+        "claimedByUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "inviteCode",
+        "tenantId",
+        "tenantName",
+        "ownerId",
+        "stakeholderName",
+        "stakeholderEmail",
+        "stakeholderRole",
+        "status",
+        "claimedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PortalStakeholderMember": {
+      "title": "PortalStakeholderMember",
+      "description": "Active revocable stakeholder membership record under a tenant enabling Master Gate access to client portal deliverables.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviteCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["approver", "reviewer", "executive"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "userId",
+        "inviteCode",
+        "displayName",
+        "role",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TenantDeliverable": {
+      "title": "TenantDeliverable",
+      "description": "Ongoing brand deliverable and milestone review item that invited stakeholders can review and sign off on.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "milestoneCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_\\-\\.]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["discovery", "identity", "production", "launch"]
+        },
+        "deliverableType": {
+          "type": "string",
+          "enum": ["brand_guidelines", "visual_identity", "campaign_assets", "digital_flagship", "motion_film"]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "dueDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 24
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1200
+        },
+        "previewUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "pattern": "^(|https://[a-zA-Z0-9.\\-/:_%?=&]+)$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in_progress", "in_review", "changes_requested", "approved"]
+        },
+        "signOffByUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "signOffByName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "signOffNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 600
+        },
+        "signedOffAt": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "ownerId",
+        "milestoneCode",
+        "title",
+        "phase",
+        "deliverableType",
+        "version",
+        "dueDate",
+        "summary",
+        "previewUrl",
+        "status",
+        "signOffByUid",
+        "signOffByName",
+        "signOffNote",
+        "signedOffAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated account profiles with picture, preferences, and contact info."
+    },
+    "/portalInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/PortalInvite" },
+      "description": "Stakeholder portal invitations scoped to tenant owner and invited email."
+    },
     "/tenants/{tenantId}": {
       "schema": { "$ref": "#/entities/TenantWorkspace" },
-      "description": "Multi-tenant brand studio workspaces isolated by ownerId and admin privileges."
+      "description": "Multi-tenant brand studio workspaces isolated by ownerId, active members, active portal stakeholders, and admin privileges."
     },
     "/tenants/{tenantId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/TenantMember" },
       "description": "Role-based tenant members governed by parent tenant ownership."
+    },
+    "/tenants/{tenantId}/portalMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/PortalStakeholderMember" },
+      "description": "Active revocable invited client stakeholders for Master Gate portal access."
+    },
+    "/tenants/{tenantId}/deliverables/{deliverableId}": {
+      "schema": { "$ref": "#/entities/TenantDeliverable" },
+      "description": "Ongoing deliverables and milestone sign-off records shared with invited portal stakeholders."
     },
     "/tenants/{tenantId}/integrations/{integrationId}": {
       "schema": { "$ref": "#/entities/EempIntegrationConfig" },
