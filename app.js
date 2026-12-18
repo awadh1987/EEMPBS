@@ -2,9 +2,12 @@
 (function () {
   'use strict';
 
-  var S = window.STUDIO_DATA, P = window.Plates, MEDIA = window.MEDIA;
+  var S = window.STUDIO_DATA, P = window.Plates, MEDIA = window.MEDIA, I18N = window.EEMP_I18N;
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  function curLang() { return I18N ? I18N.getLang() : 'ar'; }
+  function tr(k) { return I18N ? I18N.t(k) : k; }
+  function trDisc(d) { return I18N ? I18N.disc(d) : d; }
 
   var view = $('#view'), hdr = $('#hdr'), ledger = $('#ledger'), curtain = $('#curtain'), curtainL = $('#curtainL');
   var floatEl = $('#float'), floatImg = floatEl.querySelector('img'), cur = $('#cur'), curT = $('.cur-t', cur);
@@ -37,7 +40,7 @@
     members: [],
     briefs: [],
     syncLogs: [],
-    tab: 'tenants',
+    tab: 'analytics',
     loading: false,
     lastReceipt: null,
     notice: '',
@@ -248,11 +251,84 @@
   window.addEventListener('eemp-firebase-ready', attachFirebaseBridge);
   attachFirebaseBridge();
 
+  function mountPlatformCharts(root) {
+    var target = $('#plChartsMount', root || view);
+    if (!target) return;
+    if (window.EEMPCharts && typeof window.EEMPCharts.mount === 'function') {
+      window.EEMPCharts.mount(target, {
+        tenant: activeTenant(),
+        tenants: platformState.tenants,
+        briefs: platformState.briefs,
+        syncLogs: platformState.syncLogs,
+        hasLiveTenant: hasLiveTenant(),
+        lang: curLang(),
+        onSelectTenant: selectTenant
+      });
+    }
+  }
+
+  function unmountPlatformCharts(root) {
+    var target = $('#plChartsMount', root || view);
+    if (target && window.EEMPCharts && typeof window.EEMPCharts.unmount === 'function') {
+      window.EEMPCharts.unmount(target);
+    }
+  }
+
+  window.addEventListener('eemp-charts-ready', function () {
+    if (curRoute && curRoute.name === 'platform' && platformState.tab === 'analytics') {
+      mountPlatformCharts(view);
+    }
+  });
+
+  function mountCreativeLab(root) {
+    var target = $('#labMount', root || view);
+    if (!target) return;
+    if (window.EEMPCreativeLab && typeof window.EEMPCreativeLab.mount === 'function') {
+      window.EEMPCreativeLab.mount(target, {
+        lang: curLang(),
+        tenant: activeTenant()
+      });
+    }
+  }
+
+  function unmountCreativeLab(root) {
+    var target = $('#labMount', root || view);
+    if (target && window.EEMPCreativeLab && typeof window.EEMPCreativeLab.unmount === 'function') {
+      window.EEMPCreativeLab.unmount(target);
+    }
+  }
+
+  window.addEventListener('eemp-lab-ready', function () {
+    if (curRoute && curRoute.name === 'lab') {
+      mountCreativeLab(view);
+    }
+  });
+
+  function applyChromeLang() {
+    var lang = curLang();
+    $$('[data-i18n]').forEach(function (el) {
+      el.textContent = tr(el.getAttribute('data-i18n'));
+    });
+    $$('.lang-btn[data-lang]').forEach(function (btn) {
+      var active = btn.getAttribute('data-lang') === lang;
+      btn.classList.toggle('is-on', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    if (menuBtn) {
+      var open = menu.classList.contains('is-open');
+      $('.hdr-menu-t', menuBtn).textContent = open ? tr('close') : tr('menu');
+    }
+  }
+
   /* ---------- markup helpers ---------- */
   function split(text, mult) {
     var i = 0; mult = mult || 1;
+    var hasArabic = /[\u0600-\u06FF]/.test(String(text));
     return String(text).split('\n').map(function (line) {
       return line.split(' ').filter(Boolean).map(function (w) {
+        if (hasArabic) {
+          return '<span class="wd"><span class="ch" style="--i:' + ((i++) * mult * 3) + '">' + esc(w) + '</span></span>';
+        }
         return '<span class="wd">' + Array.from(w).map(function (ch) { return '<span class="ch" style="--i:' + (i++ * mult) + '">' + esc(ch) + '</span>'; }).join('') + '</span>';
       }).join(' ');
     }).join(' <br>');
@@ -274,7 +350,7 @@
     var attr = tag === 'a' ? ' href="' + href + '"' : (tag === 'button' ? ' type="' + (href || 'button') + '"' : '');
     return '<' + tag + ' class="ab ' + (cls || '') + '"' + attr + (cls && cls.indexOf('ab-pill') > -1 ? ' data-mag' : '') + '><span class="ab-t">' + label + '</span><span class="ab-i" aria-hidden="true">' + ARR + ARR + '</span></' + tag + '>';
   }
-  function discLabel(p) { return p.disciplines.join(' + '); }
+  function discLabel(p) { return p.disciplines.map(trDisc).join(' + '); }
   function counts() {
     var c = { All: S.PROJECTS.length };
     S.DISCIPLINES.forEach(function (d) { c[d] = S.PROJECTS.filter(function (p) { return p.disciplines.indexOf(d) > -1; }).length; });
@@ -283,7 +359,7 @@
   function filterButtons(attr) {
     var c = counts();
     return ['All'].concat(S.DISCIPLINES).map(function (d, i) {
-      return '<button class="ix-btn' + (i ? '' : ' is-on') + '" type="button" ' + attr + '="' + esc(d) + '">' + esc(d) + '<sup>' + pad(c[d]) + '</sup></button>';
+      return '<button class="ix-btn' + (i ? '' : ' is-on') + '" type="button" ' + attr + '="' + esc(d) + '">' + esc(trDisc(d)) + '<sup>' + pad(c[d]) + '</sup></button>';
     }).join('');
   }
 
@@ -413,13 +489,13 @@
       '<div class="g12 wrap ft-top">' +
       st.map(function (s) {
         return '<div class="ft-col"><span class="cap paren">' + esc(s.city) + '</span>' + s.addr.map(function (a) { return '<span class="cap-r">' + esc(a) + '</span>'; }).join('') +
-          '<span class="cap-r">Local time <b class="clk num" data-tz="' + s.tz + '">--:--</b></span></div>';
+          '<span class="cap-r">' + esc(tr('localTime')) + ' <b class="clk num" data-tz="' + s.tz + '">--:--</b></span></div>';
       }).join('') +
-      '<div class="ft-col"><span class="cap paren">Index</span><a class="cap-r ul" href="#home">Index</a><a class="cap-r ul" href="#work">Work</a><a class="cap-r ul" href="#about">Studio</a><a class="cap-r ul" href="#journal">Journal</a><a class="cap-r ul" href="#platform">Platform</a><a class="cap-r ul" href="#contact">Contact</a></div>' +
-      '<div class="ft-col"><span class="cap paren">Write to us</span><a class="ft-mail ul" href="mailto:' + S.EMAIL + '">' + S.EMAIL + '</a><span class="cap-r">Active workspace \u2014 ' + esc(t.name) + '</span><span class="cap-r">EEMP Org \u2014 ' + esc(t.eempOrgId || 'Unassigned') + '</span></div>' +
+      '<div class="ft-col"><span class="cap paren">' + esc(tr('navHome')) + '</span><a class="cap-r ul" href="#home">' + esc(tr('navHome')) + '</a><a class="cap-r ul" href="#work">' + esc(tr('navWork')) + '</a><a class="cap-r ul" href="#about">' + esc(tr('navAbout')) + '</a><a class="cap-r ul" href="#lab">' + esc(tr('navLab')) + '</a><a class="cap-r ul" href="#platform">' + esc(tr('navPlatform')) + '</a><a class="cap-r ul" href="#journal">' + esc(tr('navJournal')) + '</a><a class="cap-r ul" href="#contact">' + esc(tr('navContact')) + '</a></div>' +
+      '<div class="ft-col"><span class="cap paren">' + esc(tr('writeToUs')) + '</span><a class="ft-mail ul" href="mailto:' + S.EMAIL + '">' + S.EMAIL + '</a><span class="cap-r">' + esc(tr('activeWorkspace')) + ' \u2014 ' + esc(t.name) + '</span><span class="cap-r">EEMP Org \u2014 ' + esc(t.eempOrgId || 'Unassigned') + '</span></div>' +
       '</div>' +
-      '<div class="ft-word" aria-label="EEMP Brand Studio"><span class="ft-word-in lt" aria-hidden="true">' + word + '</span></div>' +
-      '<div class="wrap"><div class="ft-base"><span class="cap-r">EEMP Brand Studio \u2014 Multi-Tenant Brand Studio for the End-to-End Marketing Platform. ' + esc(t.primaryCity) + ' &amp; ' + esc(t.secondaryCity) + '.</span><button class="cap-r ul" type="button" data-top>Back to top</button></div></div>' +
+      '<div class="ft-word" aria-label="EEMP Brand Studio" dir="ltr"><span class="ft-word-in lt" aria-hidden="true">' + word + '</span></div>' +
+      '<div class="wrap"><div class="ft-base"><span class="cap-r">' + esc(tr('footerSub')) + ' ' + esc(t.primaryCity) + ' &amp; ' + esc(t.secondaryCity) + '.</span><button class="cap-r ul" type="button" data-top>' + esc(tr('backToTop')) + '</button></div></div>' +
       '</footer>';
   }
 
@@ -442,36 +518,36 @@
   T.home = function () {
     var P8 = S.PROJECTS;
     var t = activeTenant();
-    var heroTag = t.tagline || 'An independent multi-tenant brand studio wired into EEMP (End-to-End Marketing Platform). Twenty-four people between Montreal and Milan.';
+    var heroTag = curLang() === 'ar' ? tr('heroTagFallback') : (t.tagline || tr('heroTagFallback'));
     return '' +
       '<section class="hero">' +
-      '<div class="hs"><div class="hs-track" id="hsTrack" style="padding-top:28px">' +
+      '<div class="hs" dir="ltr"><div class="hs-track" id="hsTrack" style="padding-top:28px">' +
       P8.map(function (p, i) {
-        return '<a class="hs-it" href="#case/' + p.slug + '" style="--h:' + HS_H[i] + '%" data-cur="Open">' +
+        return '<a class="hs-it" href="#case/' + p.slug + '" style="--h:' + HS_H[i] + '%" data-cur="' + esc(tr('openCur')) + '">' +
           plate(p.slug + '-a', { style: '--pd:' + (i * 90) + 'ms' }) +
           '<span class="hs-cap cap" style="top:auto;bottom:calc(100% + 8px)">' + pad(i + 1) + ' ' + esc(p.client) + '</span></a>';
       }).join('') +
       '</div></div>' +
       '<div class="hero-txt g12">' +
-      heading('h1', 'hero-h', 'Brand craft, wired\ninto end-to-end growth.', t.name) +
+      heading('h1', 'hero-h', tr('heroHeading'), t.name) +
       '<div class="hero-side"><p class="st" data-rv>' + esc(heroTag) + '</p>' +
-      '<div class="est-cta-row" data-rv>' + ab('Explore the work', '#work', 'ab-pill') + '<a class="cap ul" href="#platform">Multi-tenant &amp; EEMP setup \u2192</a></div></div>' +
+      '<div class="est-cta-row" data-rv>' + ab(tr('exploreWork'), '#work', 'ab-pill') + '<a class="cap ul" href="#lab">' + esc(tr('openLabLink')) + '</a><a class="cap ul" href="#platform">' + esc(tr('platformSetupLink')) + '</a></div></div>' +
       '</div></section>' +
       '<div class="rule"></div>' +
 
       '<section class="ix" id="ix" data-view="salon">' +
       '<div class="ix-head g12 wrap">' +
-      heading('h2', 'h2', 'Selected work,\n2023 to now.', 'Index') +
+      heading('h2', 'h2', tr('indexHeading'), tr('indexLabel')) +
       '<div class="ix-ctrl" data-rv>' +
       '<div class="ix-row ix-views" role="group" aria-label="Layout">' +
-      '<button class="ix-btn is-on" type="button" data-v="salon">Salon</button><span class="sep">/</span>' +
-      '<button class="ix-btn" type="button" data-v="strip">Strip</button><span class="sep">/</span>' +
-      '<button class="ix-btn" type="button" data-v="index">Index</button></div>' +
+      '<button class="ix-btn is-on" type="button" data-v="salon">' + esc(tr('viewSalon')) + '</button><span class="sep">/</span>' +
+      '<button class="ix-btn" type="button" data-v="strip">' + esc(tr('viewStrip')) + '</button><span class="sep">/</span>' +
+      '<button class="ix-btn" type="button" data-v="index">' + esc(tr('viewIndex')) + '</button></div>' +
       '<div class="ix-row ix-filters" role="group" aria-label="Discipline">' + filterButtons('data-f') + '</div>' +
       '</div></div>' +
       '<div class="ix-list" id="ixList">' +
       P8.map(function (p, i) {
-        return '<a class="it" href="#case/' + p.slug + '" data-d="' + esc(p.disciplines.join(',')) + '" data-media="' + p.slug + '-hero" data-cur="Open">' +
+        return '<a class="it" href="#case/' + p.slug + '" data-d="' + esc(p.disciplines.join(',')) + '" data-media="' + p.slug + '-hero" data-cur="' + esc(tr('openCur')) + '">' +
           plate(p.slug + '-hero', { cls: 'it-plate' }) +
           '<span class="it-cap"><span class="it-no">' + pad(i + 1) + '</span><span class="it-client">' + esc(p.client) + '</span>' +
           '<span class="it-title">' + esc(p.title) + '</span><span class="it-disc">' + esc(discLabel(p)) + '</span><span class="it-year">' + p.year + '</span></span></a>';
@@ -480,7 +556,7 @@
 
       '<section class="md dark" data-dark id="md">' +
       '<div class="g12 wrap md-grid"><div class="md-left">' +
-      heading('h2', 'h2', 'Four phases,\none platform.', 'Method') +
+      heading('h2', 'h2', tr('methodHeading'), tr('methodLabel')) +
       '<div class="md-tabs" role="tablist">' +
       S.METHOD.map(function (m, i) {
         return '<button class="md-tab' + (i ? '' : ' is-on') + '" type="button" role="tab" data-i="' + i + '"><span class="md-tab-n">' + m.n + '</span><span class="md-tab-name">' + m.name + '</span><span class="md-tab-bar"></span></button>';
@@ -491,19 +567,19 @@
       '</div><div class="md-body" id="mdBody"><p class="st in" data-rv>' + S.METHOD[0].body + '</p></div></div>' +
       '</div></section>' +
 
-      '<section class="tk"><div class="wrap tk-head"><span class="cap paren">In the workshops this season</span></div>' +
-      '<div class="tk-rail" aria-hidden="true">' + S.NOW.concat(S.NOW).map(function (tItem) { return '<span class="tk-item">' + esc(tItem) + '</span>'; }).join('') + '</div>' +
+      '<section class="tk"><div class="wrap tk-head"><span class="cap paren">' + esc(tr('seasonLabel')) + '</span></div>' +
+      '<div class="tk-rail" dir="ltr" aria-hidden="true">' + S.NOW.concat(S.NOW).map(function (tItem) { return '<span class="tk-item">' + esc(tItem) + '</span>'; }).join('') + '</div>' +
       '<p class="skip">' + S.NOW.join(', ') + '</p></section>';
   };
 
   T.work = function () {
     return '' +
       '<section class="wk-head wrap"><div class="g12">' +
-      heading('h1', 'mega', 'Eight commissions,\nanswered.', 'Archive') +
-      '<p class="st wk-dek" data-rv>Every commission here began across EEMP Brand Studio\u2019s Montreal and Milan worktables. Filter by practice or sort by year, and hover a title to bring its plate forward.</p></div>' +
+      heading('h1', 'mega', tr('workHeading'), tr('workLabel')) +
+      '<p class="st wk-dek" data-rv>' + esc(tr('workDek')) + '</p></div>' +
       '<div class="wk-bar" data-rv><div class="ix-row wk-filters" role="group" aria-label="Discipline">' + filterButtons('data-f') + '</div>' +
-      '<div class="ix-row wk-sort" role="group" aria-label="Sort"><span class="cap-r" style="color:var(--ink-3)">Sort</span>' +
-      '<button class="ix-btn is-on" type="button" data-s="new">Newest</button><button class="ix-btn" type="button" data-s="old">Oldest</button><button class="ix-btn" type="button" data-s="az">A\u2013Z</button></div></div>' +
+      '<div class="ix-row wk-sort" role="group" aria-label="Sort"><span class="cap-r" style="color:var(--ink-3)">' + esc(tr('sortLabel')) + '</span>' +
+      '<button class="ix-btn is-on" type="button" data-s="new">' + esc(tr('sortNew')) + '</button><button class="ix-btn" type="button" data-s="old">' + esc(tr('sortOld')) + '</button><button class="ix-btn" type="button" data-s="az">' + esc(tr('sortAz')) + '</button></div></div>' +
       '</section>' +
       '<section class="wk-split g12 wrap">' +
       '<div class="wk-sticky"><div class="wk-stage">' +
@@ -511,12 +587,12 @@
       '</div><div class="wk-stage-cap"><span class="cap num" id="wkN">01 / 08</span><span class="cap-r" id="wkC"></span></div></div>' +
       '<div class="wk-list" id="wkList">' +
       S.PROJECTS.map(function (p, i) {
-        return '<a class="wk-row" href="#case/' + p.slug + '" data-slug="' + p.slug + '" data-d="' + esc(p.disciplines.join(',')) + '" data-y="' + p.year + '" data-i="' + i + '" data-cur="Read">' +
+        return '<a class="wk-row" href="#case/' + p.slug + '" data-slug="' + p.slug + '" data-d="' + esc(p.disciplines.join(',')) + '" data-y="' + p.year + '" data-i="' + i + '" data-cur="' + esc(tr('readCur')) + '">' +
           plate(p.slug + '-hero') +
           '<span class="wk-row-n">' + pad(i + 1) + '</span><span class="wk-row-b"><span class="cap">' + esc(p.client) + '</span>' +
           '<span class="wk-row-t">' + esc(p.title) + '</span>' +
-          '<span class="wk-row-m"><span class="cap-r">' + esc(discLabel(p)) + '</span><span class="cap-r">' + esc(p.city) + '</span><span class="cap-r num">' + p.year + '</span>' + (p.deep ? '<span class="cap-r" style="color:var(--ink-3)">Long read</span>' : '') + '</span>' +
-          ab(p.deep ? 'Read the case' : 'See the project', '', '', 'span') + '</span></a>';
+          '<span class="wk-row-m"><span class="cap-r">' + esc(discLabel(p)) + '</span><span class="cap-r">' + esc(p.city) + '</span><span class="cap-r num">' + p.year + '</span>' + (p.deep ? '<span class="cap-r" style="color:var(--ink-3)">' + esc(tr('longRead')) + '</span>' : '') + '</span>' +
+          ab(p.deep ? tr('readCase') : tr('seeProject'), '', '', 'span') + '</span></a>';
       }).join('') +
       '</div></section>';
   };
@@ -684,14 +760,27 @@
       '<div class="so-cl-grid">' + S.CLIENTS.map(function (c) { return '<span class="cap-r">' + esc(c) + '</span>'; }).join('') + '</div></section>';
   };
 
+  T.lab = function () {
+    return '' +
+      '<section class="pl-hero wrap">' +
+      '<div class="pl-hero-head g12">' +
+      heading('h1', 'h1', tr('labHeading'), tr('labLabel')) +
+      '<div class="pl-hero-side" data-rv>' +
+      '<p class="st">' + esc(tr('labDek')) + '</p>' +
+      '<div class="est-cta-row"><a class="cap ul" href="#platform">' + esc(tr('labToPlatform')) + '</a><a class="cap ul" href="#contact">' + esc(tr('labToBrief')) + '</a></div>' +
+      '</div></div>' +
+      '<div id="labMount"></div>' +
+      '</section>';
+  };
+
   T.platform = function () {
     return '' +
       '<section class="pl-hero wrap">' +
       '<div class="pl-hero-head g12">' +
-      heading('h1', 'h1', 'Multi-tenant workspaces\n&amp; EEMP setup.', 'Platform') +
+      heading('h1', 'h1', tr('platformHeading'), tr('platformLabel')) +
       '<div class="pl-hero-side" data-rv>' +
-      '<p class="st">Provision isolated brand studio tenants with white-label identity tokens, role-based access, and verified webhook routing into EEMP (End-to-End Marketing Platform).</p>' +
-      '<a class="cap ul" href="#contact">Open Gemini Brief Assistant \u2192</a>' +
+      '<p class="st">' + esc(tr('platformDek')) + '</p>' +
+      '<div class="est-cta-row"><a class="cap ul" href="#lab">' + esc(tr('openLabLink')) + '</a><a class="cap ul" href="#contact">' + esc(tr('openBriefLink')) + '</a></div>' +
       '</div></div>' +
       '<div id="plMount"></div>' +
       '</section>';
@@ -701,42 +790,42 @@
     var t = activeTenant();
     function chips(group, list, multi) {
       return '<span class="ct-chips" data-group="' + group + '"' + (multi ? ' data-multi="1"' : '') + '>' +
-        list.map(function (c) { return '<button class="ct-chip" type="button" aria-pressed="false" data-v="' + esc(c) + '">' + esc(c) + '</button>'; }).join('<span class="ct-slash">/</span>') + '</span>';
+        list.map(function (c) { return '<button class="ct-chip" type="button" aria-pressed="false" data-v="' + esc(c) + '">' + esc(trDisc(c)) + '</button>'; }).join('<span class="ct-slash">/</span>') + '</span>';
     }
 
     var carryBanner = estimatorCarry
       ? '<div class="ba-carry" id="baCarry">' +
-          '<div class="ba-carry-txt"><span class="cap">Carried from Scope Estimator</span>' +
+          '<div class="ba-carry-txt"><span class="cap">' + esc(curLang() === 'ar' ? 'منقول من حاسبة النطاق' : 'Carried from Scope Estimator') + '</span>' +
           '<span class="cap-r num">' + estimatorCarry.deliverables.length + ' deliverables \u00b7 ' + esc(estimatorCarry.weeksLabel) + ' \u00b7 ' + esc(estimatorCarry.budgetLabel) + '</span></div>' +
-          '<button class="cap-r ul" type="button" id="baCarryClear">Clear carried scope</button>' +
+          '<button class="cap-r ul" type="button" id="baCarryClear">' + esc(tr('estClear')) + '</button>' +
         '</div>'
       : '';
 
     return '' +
       '<section class="ba wrap" id="briefAssistant">' +
       '<div class="ba-head g12">' +
-      heading('h1', 'h1', 'Turn rough notes into\nan EEMP-ready brief.', 'Brief Assistant') +
+      heading('h1', 'h1', tr('contactHeading'), tr('contactLabel')) +
       '<div class="ba-head-side" data-rv>' +
-      '<p class="st">Share rough goals, constraints, or half-formed ideas below. Our Gemini-powered brief assistant shapes them into a studio-ready project brief mapped directly to EEMP campaign channels and attribution KPIs.</p>' +
-      '<div class="est-cta-row"><button class="cap ul ba-skip" type="button" id="jumpLetter">Skip straight to inquiry letter \u2193</button><a class="cap ul" href="#platform">Manage tenant &amp; EEMP sync \u2192</a></div>' +
+      '<p class="st">' + esc(tr('contactDek')) + '</p>' +
+      '<div class="est-cta-row"><button class="cap ul ba-skip" type="button" id="jumpLetter">' + esc(tr('skipLetter')) + '</button><a class="cap ul" href="#platform">' + esc(tr('manageTenantLink')) + '</a></div>' +
       '</div></div>' +
       carryBanner +
       '<div class="ba-grid g12">' +
       '<div class="ba-input-col" data-rv>' +
-      '<div class="ba-starters"><span class="cap-r" style="color:var(--ink-2)">Try an example</span><div class="ba-starter-row">' +
+      '<div class="ba-starters"><span class="cap-r" style="color:var(--ink-2)">' + esc(tr('tryExample')) + '</span><div class="ba-starter-row">' +
       S.BRIEF_PROMPTS.map(function (bp, i) {
         return '<button class="est-ctrl-btn" type="button" data-prompt="' + i + '">' + esc(bp.label) + '</button>';
       }).join('') +
       '</div></div>' +
       '<div class="ba-row-2">' +
-      '<label class="ba-field"><span class="cap">Brand or organization</span><input class="ba-in" id="baCompany" type="text" placeholder="e.g. Albergo Solare" maxlength="120"></label>' +
-      '<label class="ba-field"><span class="cap">Target timing or location</span><input class="ba-in" id="baTiming" type="text" placeholder="e.g. Opening spring 2027 in Verona" maxlength="120"></label>' +
+      '<label class="ba-field"><span class="cap">' + esc(tr('brandOrgLabel')) + '</span><input class="ba-in" id="baCompany" type="text" placeholder="e.g. Albergo Solare" maxlength="120"></label>' +
+      '<label class="ba-field"><span class="cap">' + esc(tr('timingLabel')) + '</span><input class="ba-in" id="baTiming" type="text" placeholder="e.g. Opening spring 2027" maxlength="120"></label>' +
       '</div>' +
-      '<label class="ba-field"><span class="cap">Rough goals, challenges, or context</span>' +
-      '<textarea class="ba-textarea" id="baGoals" rows="6" maxlength="4000" placeholder="Tell us what you are building, what feels outdated or fragmented today, who needs to care, and any key launch milestones..."></textarea></label>' +
+      '<label class="ba-field"><span class="cap">' + esc(tr('goalsLabel')) + '</span>' +
+      '<textarea class="ba-textarea" id="baGoals" rows="6" maxlength="4000" placeholder="' + esc(tr('goalsPlaceholder')) + '"></textarea></label>' +
       '<div class="ba-controls">' +
-      '<button class="ab ab-pill" type="button" id="baGenerate" data-mag><span class="ab-t" id="baGenLabel">Draft structured brief</span><span class="ab-i" aria-hidden="true">' + ARR + ARR + '</span></button>' +
-      '<span class="cap-r" id="baTenantMeta" style="color:var(--ink-2)">Workspace: ' + esc(t.name) + ' \u00b7 EEMP Org ' + esc(t.eempOrgId || 'unassigned') + '</span>' +
+      '<button class="ab ab-pill" type="button" id="baGenerate" data-mag><span class="ab-t" id="baGenLabel">' + esc(tr('draftBriefBtn')) + '</span><span class="ab-i" aria-hidden="true">' + ARR + ARR + '</span></button>' +
+      '<span class="cap-r" id="baTenantMeta" style="color:var(--ink-2)">' + esc(tr('activeWorkspace')) + ': ' + esc(t.name) + ' \u00b7 EEMP Org ' + esc(t.eempOrgId || 'unassigned') + '</span>' +
       '</div>' +
       '<div class="ct-err cap" id="baErr" role="alert"></div>' +
       '</div>' +
@@ -748,7 +837,7 @@
 
       '<section class="ct-head wrap" id="inquiryLetter">' +
       '<form class="ct-form" id="ctForm" novalidate data-rv>' +
-      '<span class="lbl-inline paren">Dear Studio</span> Hello ' + esc(t.name) + ', my name is ' +
+      '<span class="lbl-inline paren">' + esc(tr('dearStudio')) + '</span> Hello ' + esc(t.name) + ', my name is ' +
       '<input class="ct-in" name="name" placeholder="your name" autocomplete="name" aria-label="Your name"> and I look after ' +
       '<input class="ct-in" name="role" placeholder="what you do" aria-label="Your role"> at ' +
       '<input class="ct-in" name="company" placeholder="your company" autocomplete="organization" aria-label="Company">. ' +
@@ -869,37 +958,38 @@
     var authBarHtml = user
       ? '<div class="pl-auth-bar">' +
           '<div class="pl-auth-info">' +
-            '<span class="cap">Signed in \u00b7 ' + esc(user.displayName) + '</span>' +
-            '<span class="cap-r" style="color:var(--ink-2)">' + esc(user.email) + ' \u00b7 ' + (platformState.tenants.length ? platformState.tenants.length + ' tenant ' + (platformState.tenants.length === 1 ? 'workspace' : 'workspaces') + ' synced in Firestore' : 'No workspaces provisioned yet') + '</span>' +
+            '<span class="cap">' + esc(tr('signedInPrefix')) + ' \u00b7 ' + esc(user.displayName) + '</span>' +
+            '<span class="cap-r" style="color:var(--ink-2)">' + esc(user.email) + ' \u00b7 ' + platformState.tenants.length + ' Firestore</span>' +
           '</div>' +
           '<div class="pl-auth-actions">' +
-            '<button class="est-ctrl-btn" type="button" id="plSeedBtn">Load sample tenants</button>' +
-            '<button class="cap-r ul" type="button" id="plSignOutBtn">Sign out</button>' +
+            '<button class="est-ctrl-btn" type="button" id="plSeedBtn">' + esc(tr('loadSamples')) + '</button>' +
+            '<button class="cap-r ul" type="button" id="plSignOutBtn">' + esc(tr('signOut')) + '</button>' +
           '</div>' +
         '</div>'
       : '<div class="pl-auth-bar">' +
           '<div class="pl-auth-info">' +
-            '<span class="cap">Preview blueprint \u00b7 Sign in to manage live tenants</span>' +
-            '<span class="cap-r" style="color:var(--ink-2)">Sign in with Google to provision isolated multi-tenant workspaces, save EEMP integration rules, and sync briefs into Firestore.</span>' +
+            '<span class="cap">' + esc(tr('previewBlueprint')) + '</span>' +
+            '<span class="cap-r" style="color:var(--ink-2)">' + esc(tr('previewDesc')) + '</span>' +
           '</div>' +
           '<div class="pl-auth-actions">' +
-            '<button class="ab ab-pill" type="button" id="plSignInBtn" data-mag><span class="ab-t">Sign in with Google</span><span class="ab-i" aria-hidden="true">' + ARR + ARR + '</span></button>' +
+            '<button class="ab ab-pill" type="button" id="plSignInBtn" data-mag><span class="ab-t">' + esc(tr('signInGoogle')) + '</span><span class="ab-i" aria-hidden="true">' + ARR + ARR + '</span></button>' +
           '</div>' +
         '</div>';
 
     var kpisHtml =
       '<div class="pl-kpis">' +
-        '<div class="pl-kpi"><span class="cap">Active tenant</span><span class="pl-kpi-val">' + esc(t.name) + '</span><span class="cap-r pl-kpi-sub">' + esc(t.slug) + ' \u00b7 ' + esc(t.plan) + ' \u00b7 ' + esc(t.status) + '</span></div>' +
-        '<div class="pl-kpi"><span class="cap">EEMP organization</span><span class="pl-kpi-val num">' + esc(t.eempOrgId || 'Unassigned') + '</span><span class="cap-r pl-kpi-sub">' + esc(integ.environment) + ' \u00b7 ' + esc(integ.syncMode) + ' sync</span></div>' +
-        '<div class="pl-kpi"><span class="cap">EEMP modules</span><span class="pl-kpi-val num">' + pad((integ.enabledModules || []).length) + ' / ' + pad(S.EEMP_MODULES.length) + '</span><span class="cap-r pl-kpi-sub num">' + (integ.webhookEvents || []).length + ' outbound webhook events</span></div>' +
-        '<div class="pl-kpi"><span class="cap">Tenant pipeline</span><span class="pl-kpi-val num">' + pad(platformState.briefs.length) + ' briefs</span><span class="cap-r pl-kpi-sub num">' + platformState.syncLogs.length + ' EEMP sync events logged</span></div>' +
+        '<div class="pl-kpi"><span class="cap">' + esc(tr('kpiActiveTenant')) + '</span><span class="pl-kpi-val">' + esc(t.name) + '</span><span class="cap-r pl-kpi-sub">' + esc(t.slug) + ' \u00b7 ' + esc(t.plan) + ' \u00b7 ' + esc(t.status) + '</span></div>' +
+        '<div class="pl-kpi"><span class="cap">' + esc(tr('kpiEempOrg')) + '</span><span class="pl-kpi-val num">' + esc(t.eempOrgId || 'Unassigned') + '</span><span class="cap-r pl-kpi-sub">' + esc(integ.environment) + ' \u00b7 ' + esc(integ.syncMode) + '</span></div>' +
+        '<div class="pl-kpi"><span class="cap">' + esc(tr('kpiEempMods')) + '</span><span class="pl-kpi-val num">' + pad((integ.enabledModules || []).length) + ' / ' + pad(S.EEMP_MODULES.length) + '</span><span class="cap-r pl-kpi-sub num">' + (integ.webhookEvents || []).length + ' webhooks</span></div>' +
+        '<div class="pl-kpi"><span class="cap">' + esc(tr('kpiPipeline')) + '</span><span class="pl-kpi-val num">' + pad(platformState.briefs.length) + ' ' + esc(tr('briefsUnit')) + '</span><span class="cap-r pl-kpi-sub num">' + platformState.syncLogs.length + ' ' + esc(tr('syncEventsLogged')) + '</span></div>' +
       '</div>';
 
     var tabsHtml =
       '<div class="pl-tabs" role="tablist">' +
-        '<button class="pl-tab' + (platformState.tab === 'tenants' ? ' is-on' : '') + '" type="button" data-pltab="tenants">01 Workspaces &amp; RBAC</button>' +
-        '<button class="pl-tab' + (platformState.tab === 'eemp' ? ' is-on' : '') + '" type="button" data-pltab="eemp">02 EEMP Integration &amp; SDK</button>' +
-        '<button class="pl-tab' + (platformState.tab === 'pipeline' ? ' is-on' : '') + '" type="button" data-pltab="pipeline">03 Brief Pipeline &amp; Sync Log</button>' +
+        '<button class="pl-tab' + (platformState.tab === 'analytics' ? ' is-on' : '') + '" type="button" data-pltab="analytics">' + esc(tr('tabAnalytics')) + '</button>' +
+        '<button class="pl-tab' + (platformState.tab === 'tenants' ? ' is-on' : '') + '" type="button" data-pltab="tenants">' + esc(tr('tabTenants')) + '</button>' +
+        '<button class="pl-tab' + (platformState.tab === 'eemp' ? ' is-on' : '') + '" type="button" data-pltab="eemp">' + esc(tr('tabEemp')) + '</button>' +
+        '<button class="pl-tab' + (platformState.tab === 'pipeline' ? ' is-on' : '') + '" type="button" data-pltab="pipeline">' + esc(tr('tabPipeline')) + '</button>' +
       '</div>';
 
     var feedbackHtml =
@@ -908,7 +998,9 @@
 
     var bodyHtml = '';
 
-    if (platformState.tab === 'tenants') {
+    if (platformState.tab === 'analytics') {
+      bodyHtml = '<div class="pl-section"><div id="plChartsMount"></div></div>';
+    } else if (platformState.tab === 'tenants') {
       var tenantRows = platformState.tenants.length
         ? platformState.tenants.map(function (item) {
             var isOn = item.id === t.id;
@@ -1133,8 +1225,10 @@
         '</div></div>';
     }
 
+    unmountPlatformCharts(root);
     root.innerHTML = authBarHtml + kpisHtml + tabsHtml + feedbackHtml + bodyHtml;
     wirePlatformEvents(root);
+    if (platformState.tab === 'analytics') mountPlatformCharts(root);
   }
 
   function wirePlatformEvents(root) {
@@ -1517,6 +1611,7 @@
     if (!h || h === 'home') return { name: 'home' };
     if (h === 'work') return { name: 'work' };
     if (h === 'about' || h === 'studio') return { name: 'about' };
+    if (h === 'lab' || h === 'creative' || h === 'layers' || h === 'video') return { name: 'lab' };
     if (h === 'platform' || h === 'tenants' || h === 'eemp') return { name: 'platform' };
     if (h === 'journal') return { name: 'journal' };
     var jm = h.match(/^journal\/([\w-]+)$/);
@@ -1530,22 +1625,24 @@
     return null;
   }
   function routeLabel(r) {
-    if (r.name === 'home') return ['Index', activeTenant().name];
-    if (r.name === 'work') return ['Archive', 'The work'];
-    if (r.name === 'about') return ['Studio', 'Scope & workshops'];
-    if (r.name === 'platform') return ['Platform', 'Tenants & EEMP'];
-    if (r.name === 'journal') return ['Journal', r.slug ? 'Dispatch' : 'Notes'];
-    if (r.name === 'contact') return ['Contact', 'Start a brief'];
+    if (r.name === 'home') return [tr('navHome'), activeTenant().name];
+    if (r.name === 'work') return [tr('workLabel'), tr('navWork')];
+    if (r.name === 'about') return [tr('navAbout'), tr('estLabel')];
+    if (r.name === 'lab') return [tr('labLabel'), tr('navLab')];
+    if (r.name === 'platform') return [tr('platformLabel'), tr('navPlatform')];
+    if (r.name === 'journal') return [tr('journalLabel'), tr('navJournal')];
+    if (r.name === 'contact') return [tr('navContact'), tr('startBrief')];
     return ['Case ' + pad(S.PROJECTS.indexOf(r.p) + 1), r.p.client];
   }
   function routeTitle(r) {
     var l = r.name === 'case' ? r.p.client + ' \u2014 ' + r.p.title : {
-      home: 'Multi-Tenant Brand Studio for EEMP',
-      work: 'Work',
-      about: 'Studio & Scope Estimator',
-      platform: 'Multi-Tenant & EEMP Setup',
-      journal: 'Journal',
-      contact: 'Contact & Brief Assistant'
+      home: curLang() === 'ar' ? 'استوديو العلامات التجارية لمنصة EEMP' : 'Multi-Tenant Brand Studio for EEMP',
+      work: tr('navWork'),
+      about: tr('navAbout'),
+      lab: tr('labLabel'),
+      platform: tr('platformLabel'),
+      journal: tr('navJournal'),
+      contact: tr('navContact')
     }[r.name];
     return activeTenant().name.toUpperCase() + ' \u2014 ' + l;
   }
@@ -1985,9 +2082,15 @@
     });
   };
 
+  INIT.lab = function () {
+    mountCreativeLab(view);
+    cleanups.push(function () { unmountCreativeLab(view); });
+  };
+
   INIT.platform = function () {
     var mountEl = $('#plMount', view);
     if (mountEl) renderPlatformContent(mountEl);
+    cleanups.push(function () { unmountPlatformCharts(view); });
   };
 
   INIT.about = function () {
@@ -2534,7 +2637,7 @@
       baErr.textContent = '';
       isDrafting = true;
       baGenBtn.disabled = true;
-      baGenLabel.textContent = 'Drafting brief\u2026';
+      baGenLabel.textContent = tr('draftingBriefBtn');
       renderBriefLoading();
 
       var t = activeTenant();
@@ -2546,6 +2649,7 @@
           company: baCompany.value.trim(),
           timeline: baTiming.value.trim(),
           roughGoals: goals,
+          language: curLang(),
           selectedDeliverables: estimatorCarry ? estimatorCarry.deliverables : [],
           tenantContext: {
             tenantName: t.name,
@@ -2574,7 +2678,7 @@
         .finally(function () {
           isDrafting = false;
           baGenBtn.disabled = false;
-          baGenLabel.textContent = 'Draft structured brief';
+          baGenLabel.textContent = tr('draftBriefBtn');
         });
     });
 
@@ -2711,7 +2815,7 @@
     if (!menu.classList.contains('is-open')) return;
     menu.classList.remove('is-open'); menu.setAttribute('aria-hidden', 'true');
     hdr.classList.remove('is-menu');
-    menuBtn.setAttribute('aria-expanded', 'false'); $('.hdr-menu-t', menuBtn).textContent = 'Menu';
+    menuBtn.setAttribute('aria-expanded', 'false'); $('.hdr-menu-t', menuBtn).textContent = tr('menu');
     forceHooks = true;
   }
   menuBtn.addEventListener('click', function () {
@@ -2719,16 +2823,31 @@
     if (!open) { closeMenu(); return; }
     menu.classList.add('is-open'); menu.setAttribute('aria-hidden', 'false');
     hdr.classList.add('is-menu');
-    menuBtn.setAttribute('aria-expanded', 'true'); $('.hdr-menu-t', menuBtn).textContent = 'Close';
+    menuBtn.setAttribute('aria-expanded', 'true'); $('.hdr-menu-t', menuBtn).textContent = tr('close');
     forceHooks = true;
   });
   menu.addEventListener('click', function (e) { if (e.target.closest('a')) setTimeout(closeMenu, 30); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeMenu(); setHover(null); } });
 
+  /* ---------- language switch (Arabic first, English second) ---------- */
+  $$('.lang-btn[data-lang]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      if (I18N) I18N.setLang(btn.getAttribute('data-lang'));
+    });
+  });
+  window.addEventListener('eemp-lang-change', function () {
+    applyChromeLang();
+    if (curRoute) {
+      mount(curRoute);
+      startReveals();
+    }
+  });
+
   /* ---------- boot ---------- */
   window.addEventListener('hashchange', go);
   var clockTimer = setInterval(tickClocks, 1000);
   window.addEventListener('pagehide', function () { clearInterval(clockTimer); });
+  applyChromeLang();
   applyTenantBranding();
   go();
   requestAnimationFrame(frame);
@@ -2737,6 +2856,7 @@
     state: function () {
       return {
         route: curRoute && curRoute.name,
+        lang: curLang(),
         busy: busy,
         activeTenant: activeTenant().slug,
         signedIn: !!platformState.user

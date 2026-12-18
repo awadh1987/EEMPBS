@@ -1,43 +1,59 @@
 <!doctype html>
-<html lang="en">
+<html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>EEMP BRAND STUDIO — Multi-Tenant Brand Studio for EEMP</title>
-<meta name="description" content="Multi-tenant brand studio integrated with EEMP (End-to-End Marketing Platform), featuring white-label tenant workspaces, an interactive scope estimator, and a Gemini-powered project brief assistant.">
-<meta property="og:title" content="EEMP BRAND STUDIO — Multi-Tenant Brand Studio for EEMP">
-<meta property="og:description" content="Multi-tenant brand studio integrated with EEMP (End-to-End Marketing Platform), featuring white-label tenant workspaces, an interactive scope estimator, and a Gemini-powered project brief assistant.">
+<title>EEMP BRAND STUDIO — استوديو العلامات التجارية لمنصة EEMP</title>
+<meta name="description" content="استوديو علامات تجارية متعدد المستأجرين متصل بمنصة التسويق الشاملة EEMP، مع مختبر طبقات SVG قابلة للتعديل وتوليد وتحريك الفيديو.">
+<meta property="og:title" content="EEMP BRAND STUDIO — استوديو العلامات التجارية لمنصة EEMP">
+<meta property="og:description" content="استوديو علامات تجارية متعدد المستأجرين متصل بمنصة التسويق الشاملة EEMP، مع مختبر طبقات SVG قابلة للتعديل وتوليد وتحريك الفيديو.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;1,6..72,300&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Instrument+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;1,6..72,300&family=Noto+Naskh+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body class="is-loading">
-<a class="skip" href="#view">Skip to content</a>
+<a class="skip" href="#view" data-i18n="skip">تخطي إلى المحتوى</a>
 
 <header class="hdr" id="hdr">
-  <button class="hdr-menu" id="menuBtn" type="button" aria-expanded="false" aria-controls="menu"><span class="hdr-menu-t">Menu</span></button>
+  <button class="hdr-menu" id="menuBtn" type="button" aria-expanded="false" aria-controls="menu"><span class="hdr-menu-t" data-i18n="menu">القائمة</span></button>
   <nav class="hdr-nav" aria-label="Primary">
-    <a href="#work" data-nav="work">Work<sup>08</sup></a>
-    <a href="#about" data-nav="about">Studio</a>
-    <a href="#journal" data-nav="journal">Journal<sup>05</sup></a>
-    <a href="#platform" data-nav="platform">Platform</a>
-    <a href="#contact" data-nav="contact">Contact</a>
+    <a href="#work" data-nav="work"><span data-i18n="navWork">الأعمال</span><sup>08</sup></a>
+    <a href="#about" data-nav="about"><span data-i18n="navAbout">الاستوديو</span></a>
+    <a href="#lab" data-nav="lab"><span data-i18n="navLab">المختبر</span></a>
+    <a href="#platform" data-nav="platform"><span data-i18n="navPlatform">المنصة</span></a>
+    <a href="#journal" data-nav="journal"><span data-i18n="navJournal">المجلة</span><sup>05</sup></a>
   </nav>
   <a class="wordmark" id="wordmark" href="#home" aria-label="EEMP Brand Studio, home"><span>EEMP</span><i>Brand</i><span>STUDIO</span></a>
-  <a class="hdr-cta ab" href="#contact" data-nav="contact-cta"><span class="ab-t">Start a brief</span><span class="ab-i" aria-hidden="true"><svg viewBox="0 0 16 10"><path d="M0 5h14M10 1l4 4-4 4"/></svg><svg viewBox="0 0 16 10"><path d="M0 5h14M10 1l4 4-4 4"/></svg></span></a>
+  <div class="hdr-end">
+    <div class="lang-sw" role="group" aria-label="Language">
+      <button type="button" class="lang-btn is-on" data-lang="ar">العربية</button>
+      <span class="lang-sep" aria-hidden="true">/</span>
+      <button type="button" class="lang-btn" data-lang="en">EN</button>
+    </div>
+    <a class="hdr-cta ab" href="#contact" data-nav="contact-cta"><span class="ab-t" data-i18n="startBrief">ابدأ موجزاً</span><span class="ab-i" aria-hidden="true"><svg viewBox="0 0 16 10"><path d="M0 5h14M10 1l4 4-4 4"/></svg><svg viewBox="0 0 16 10"><path d="M0 5h14M10 1l4 4-4 4"/></svg></span></a>
+  </div>
 </header>
 
 <div class="menu" id="menu" aria-hidden="true">
   <nav class="menu-nav" aria-label="Mobile">
-    <a href="#home" data-nav="home"><span class="menu-n">01</span><span class="menu-l">Index</span></a>
-    <a href="#work" data-nav="work"><span class="menu-n">02</span><span class="menu-l">Work</span></a>
-    <a href="#about" data-nav="about"><span class="menu-n">03</span><span class="menu-l">Studio</span></a>
-    <a href="#journal" data-nav="journal"><span class="menu-n">04</span><span class="menu-l">Journal</span></a>
-    <a href="#platform" data-nav="platform"><span class="menu-n">05</span><span class="menu-l">Platform</span></a>
-    <a href="#contact" data-nav="contact"><span class="menu-n">06</span><span class="menu-l">Contact</span></a>
+    <a href="#home" data-nav="home"><span class="menu-n">01</span><span class="menu-l" data-i18n="navHome">الرئيسية</span></a>
+    <a href="#work" data-nav="work"><span class="menu-n">02</span><span class="menu-l" data-i18n="navWork">الأعمال</span></a>
+    <a href="#about" data-nav="about"><span class="menu-n">03</span><span class="menu-l" data-i18n="navAbout">الاستوديو</span></a>
+    <a href="#lab" data-nav="lab"><span class="menu-n">04</span><span class="menu-l" data-i18n="navLab">المختبر</span></a>
+    <a href="#platform" data-nav="platform"><span class="menu-n">05</span><span class="menu-l" data-i18n="navPlatform">المنصة</span></a>
+    <a href="#journal" data-nav="journal"><span class="menu-n">06</span><span class="menu-l" data-i18n="navJournal">المجلة</span></a>
+    <a href="#contact" data-nav="contact"><span class="menu-n">07</span><span class="menu-l" data-i18n="navContact">تواصل معنا</span></a>
   </nav>
-  <div class="menu-foot"><span>MTL <b class="clk" data-tz="America/Toronto">--:--</b></span><span>MIL <b class="clk" data-tz="Europe/Rome">--:--</b></span></div>
+  <div class="menu-foot">
+    <div class="lang-sw" role="group" aria-label="Language">
+      <button type="button" class="lang-btn is-on" data-lang="ar">العربية</button>
+      <span class="lang-sep" aria-hidden="true">/</span>
+      <button type="button" class="lang-btn" data-lang="en">EN</button>
+    </div>
+    <span>MTL <b class="clk" data-tz="America/Toronto">--:--</b></span>
+    <span>MIL <b class="clk" data-tz="Europe/Rome">--:--</b></span>
+  </div>
 </div>
 
 <main id="view" tabindex="-1"></main>
@@ -50,13 +66,14 @@
 </div>
 
 <div class="float" id="float" aria-hidden="true"><img alt="" crossorigin="anonymous"></div>
-<div class="cur" id="cur" aria-hidden="true"><span class="cur-b"><span class="cur-t">Open</span></span></div>
+<div class="cur" id="cur" aria-hidden="true"><span class="cur-b"><span class="cur-t">عرض</span></span></div>
 
 <div class="curtain is-cover" id="curtain" aria-hidden="true"><div class="curtain-l" id="curtainL"></div></div>
 
 <script>const ASSET_BASE = 'https://www.gstatic.com/aistudio/starter-apps/assets/brand-studio-template/';</script>
 <script type="module" src="/src/firebase-bridge.ts"></script>
 <script src="data.js"></script>
+<script src="i18n.js"></script>
 <script src="plates.js"></script>
 <script src="media_override.js"></script>
 <script src="app.js"></script>

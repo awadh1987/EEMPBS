@@ -19,6 +19,24 @@ const ai = new GoogleGenAI({
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
+const imageBetaAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: {
+    timeout: 300_000,
+    headers: { 'User-Agent': 'aistudio-build' },
+  },
+});
+
+const mediaBetaAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: {
+    timeout: 300_000,
+    headers: { 'User-Agent': 'aistudio-build' },
+  },
+});
+
 const BRIEF_SCHEMA = {
   type: 'object',
   properties: {
@@ -132,7 +150,8 @@ Rules:
 - Choose estimatedBudgetTier strictly from: "under $65k", "$65–160k", "$160k or more".
 - Choose suggestedStartWindow strictly from: "this quarter", "next quarter", "flexible window".
 - Populate eempCampaignReadiness with realistic funnel stage, 3–4 concrete channels, and one crisp attribution KPI suited to the brief.
-- Keep letterSummary concise (under 22 words) so it fits naturally inside a conversational inquiry letter.`;
+- Keep letterSummary concise (under 22 words) so it fits naturally inside a conversational inquiry letter.
+- Language rule: If the prompt specifies Output Language: Arabic (ar), write ALL free-text fields (projectTitle, executiveSummary, coreChallenge, targetAudience, positioningAngle, keyDeliverables, suggestedTimeline, successMetrics, discoveryQuestions, letterSummary, and eempCampaignReadiness values) in refined, modern editorial Arabic, while keeping strict enum fields (recommendedDisciplines, estimatedBudgetTier, suggestedStartWindow) in their exact schema enum strings.`;
 
 async function callBriefModelWithRetry(prompt: string, maxRetries = 2): Promise<string> {
   let lastError: unknown;
@@ -264,7 +283,7 @@ const ALLOWED_MODULES = new Set([
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   app.post('/api/brief', async (req: Request, res: Response) => {
     try {
@@ -280,6 +299,7 @@ async function startServer() {
       const company = typeof body.company === 'string' ? body.company.trim().slice(0, 120) : '';
       const sector = typeof body.sector === 'string' ? body.sector.trim().slice(0, 120) : '';
       const timeline = typeof body.timeline === 'string' ? body.timeline.trim().slice(0, 120) : '';
+      const language = body.language === 'en' ? 'en' : 'ar';
       const selectedDeliverables = Array.isArray(body.selectedDeliverables)
         ? body.selectedDeliverables
             .filter((x: unknown): x is string => typeof x === 'string')
@@ -297,18 +317,23 @@ async function startServer() {
 
       if (roughGoals.length < 10) {
         res.status(400).json({
-          error: 'Please share at least a sentence or two about what you are building or hoping to change.',
+          error: language === 'ar'
+            ? 'يرجى كتابة جملة أو جملتين حول أهداف مشروعك أولاً.'
+            : 'Please share at least a sentence or two about what you are building or hoping to change.',
         });
         return;
       }
       if (roughGoals.length > 4000) {
         res.status(400).json({
-          error: 'Your notes are a bit long for a single pass — please keep them under 4,000 characters.',
+          error: language === 'ar'
+            ? 'الملاحظات طويلة جداً — يرجى إبقاء النص أقل من 4000 حرف.'
+            : 'Your notes are a bit long for a single pass — please keep them under 4,000 characters.',
         });
         return;
       }
 
       const parts = [
+        `Output Language: ${language === 'ar' ? 'Arabic (ar)' : 'English (en)'}`,
         tenantName ? `Active Multi-Tenant Studio Desk: ${tenantName}${tenantSpecialty ? ` (${tenantSpecialty})` : ''}` : null,
         eempOrgId ? `Connected EEMP Organization ID: ${eempOrgId}${enabledModules.length ? ` | Enabled EEMP Modules: ${enabledModules.join(', ')}` : ''}` : null,
         company ? `Client Organization / Brand: ${company}` : null,
@@ -471,6 +496,292 @@ async function startServer() {
       res.status(500).json({
         error: 'Unable to process EEMP synchronization request right now.',
       });
+    }
+  });
+
+  const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+  const ALLOWED_SVG_ASPECTS = new Set(['1:1', '16:9', '9:16', '4:3', '3:4']);
+  const ALLOWED_VIDEO_ASPECTS = new Set(['16:9', '9:16']);
+  const ALLOWED_VIDEO_DURATIONS = new Set(['5s', '6s', '8s', '10s', '12s']);
+  const ALLOWED_VIDEO_RESOLUTIONS = new Set(['360p', '720p', '1080p']);
+
+  function handleGeminiMediaError(err: unknown, res: Response, fallbackMsg: string): void {
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? Number((err as { status?: number }).status)
+        : 500;
+    const message = err instanceof Error ? err.message : fallbackMsg;
+
+    if (status === 400 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(message)) {
+      res.status(status === 400 ? 400 : 403).json({
+        error:
+          'Gemini could not authenticate this request. Please verify your billing-enabled API key in Settings > Secrets.',
+      });
+      return;
+    }
+    if (status === 429 || /RESOURCE_EXHAUSTED/i.test(message)) {
+      res.status(429).json({
+        error:
+          'Rate limit or quota reached on the Gemini API. Please wait a moment or check your billing-enabled API key in Settings > Secrets.',
+      });
+      return;
+    }
+    res.status(status >= 400 && status < 600 ? status : 500).json({
+      error: message || fallbackMsg,
+    });
+  }
+
+  interface MediaOutputBlock {
+    type?: string;
+    mime_type?: string;
+    data?: string;
+    uri?: string;
+  }
+
+  interface MediaInteractionResult {
+    status?: string;
+    output_image?: MediaOutputBlock;
+    output_video?: MediaOutputBlock;
+    steps?: Array<{
+      type?: string;
+      content?: MediaOutputBlock[];
+    }>;
+  }
+
+  // Nano Banana 3 (gemini-nano-banana-3) Editable Layered SVG generation on v1beta
+  app.post('/api/layers/svg', async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'Gemini API key is not configured. Please check Settings > Secrets.',
+        });
+        return;
+      }
+
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+      const aspectRatio =
+        typeof body.aspectRatio === 'string' && ALLOWED_SVG_ASPECTS.has(body.aspectRatio)
+          ? body.aspectRatio
+          : '16:9';
+      const refImageBase64 =
+        typeof body.referenceImageBase64 === 'string' ? body.referenceImageBase64.trim() : '';
+      const refImageMimeType =
+        typeof body.referenceImageMimeType === 'string' ? body.referenceImageMimeType.trim() : '';
+
+      if (prompt.length < 3 || prompt.length > 1500) {
+        res.status(400).json({
+          error: 'Please enter a graphic description between 3 and 1,500 characters.',
+        });
+        return;
+      }
+
+      let input:
+        | string
+        | Array<
+            | { type: 'image'; mime_type: string; data: string }
+            | { type: 'text'; text: string }
+          > = prompt;
+
+      if (refImageBase64) {
+        if (!ALLOWED_IMAGE_MIMES.has(refImageMimeType)) {
+          res.status(400).json({
+            error: 'Reference image must be PNG, JPEG, or WebP.',
+          });
+          return;
+        }
+        if (refImageBase64.length > 11_000_000) {
+          res.status(400).json({
+            error: 'Reference image exceeds the 8 MB upload limit.',
+          });
+          return;
+        }
+        input = [
+          { type: 'image', mime_type: refImageMimeType, data: refImageBase64 },
+          { type: 'text', text: prompt },
+        ];
+      }
+
+      const interaction = (await imageBetaAi.interactions.create({
+        model: 'gemini-nano-banana-3',
+        input,
+        stream: false,
+        generation_config: {
+          image_config: { task: 'svg_layering' },
+          thinking_level: 'medium',
+        },
+        response_format: {
+          type: 'image',
+          aspect_ratio: aspectRatio,
+        },
+        store: false,
+      } as Parameters<typeof imageBetaAi.interactions.create>[0])) as unknown as MediaInteractionResult;
+
+      let svgMarkup = '';
+      let previewDataUrl = '';
+
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'image' && block.data) {
+              const mime = (block.mime_type || '').toLowerCase();
+              if (mime.includes('svg')) {
+                svgMarkup = Buffer.from(block.data, 'base64').toString('utf-8');
+              } else if (!previewDataUrl) {
+                previewDataUrl = `data:${block.mime_type || 'image/png'};base64,${block.data}`;
+              }
+            }
+          }
+        }
+      }
+
+      if (!svgMarkup && interaction.output_image?.data) {
+        const mime = (interaction.output_image.mime_type || '').toLowerCase();
+        if (mime.includes('svg')) {
+          svgMarkup = Buffer.from(interaction.output_image.data, 'base64').toString('utf-8');
+        } else if (!previewDataUrl) {
+          previewDataUrl = `data:${interaction.output_image.mime_type || 'image/png'};base64,${interaction.output_image.data}`;
+        }
+      }
+
+      if (!svgMarkup) {
+        res.status(502).json({
+          error: 'No layered SVG output was returned by Nano Banana 3. Please try refining your prompt.',
+        });
+        return;
+      }
+
+      res.json({
+        svg: svgMarkup,
+        previewDataUrl,
+        aspectRatio,
+      });
+    } catch (err: unknown) {
+      handleGeminiMediaError(err, res, 'Unable to generate layered SVG right now.');
+    }
+  });
+
+  // Gemini Omni Flash (gemini-omni-1.2-flash) Text-to-Video & Image-to-Video on v1beta
+  app.post('/api/video/generate', async (req: Request, res: Response) => {
+    try {
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'Gemini API key is not configured. Please check Settings > Secrets.',
+        });
+        return;
+      }
+
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+      const aspectRatio =
+        typeof body.aspectRatio === 'string' && ALLOWED_VIDEO_ASPECTS.has(body.aspectRatio)
+          ? (body.aspectRatio as '16:9' | '9:16')
+          : '16:9';
+      const duration =
+        typeof body.duration === 'string' && ALLOWED_VIDEO_DURATIONS.has(body.duration)
+          ? body.duration
+          : '8s';
+      const resolution =
+        typeof body.resolution === 'string' && ALLOWED_VIDEO_RESOLUTIONS.has(body.resolution)
+          ? body.resolution
+          : '720p';
+      const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+      const imageMimeType = typeof body.imageMimeType === 'string' ? body.imageMimeType.trim() : '';
+
+      if (prompt.length < 3 || prompt.length > 1500) {
+        res.status(400).json({
+          error: 'Please enter a video direction prompt between 3 and 1,500 characters.',
+        });
+        return;
+      }
+
+      let input:
+        | string
+        | Array<
+            | { type: 'image'; mime_type: string; data: string }
+            | { type: 'text'; text: string }
+          > = prompt;
+
+      if (imageBase64) {
+        if (!ALLOWED_IMAGE_MIMES.has(imageMimeType)) {
+          res.status(400).json({
+            error: 'Uploaded photo must be PNG, JPEG, or WebP.',
+          });
+          return;
+        }
+        if (imageBase64.length > 11_000_000) {
+          res.status(400).json({
+            error: 'Uploaded photo exceeds the 8 MB size limit.',
+          });
+          return;
+        }
+        input = [
+          { type: 'image', mime_type: imageMimeType, data: imageBase64 },
+          { type: 'text', text: prompt },
+        ];
+      }
+
+      const interaction = (await mediaBetaAi.interactions.create(
+        {
+          model: 'gemini-omni-1.2-flash',
+          input,
+          background: false,
+          store: false,
+          stream: false,
+          response_format: {
+            type: 'video',
+            aspect_ratio: aspectRatio,
+            duration,
+            resolution,
+          },
+        } as Parameters<typeof mediaBetaAi.interactions.create>[0],
+        { timeout: 300_000 }
+      )) as unknown as MediaInteractionResult;
+
+      let videoPart = interaction.output_video;
+      if (!videoPart?.data && !videoPart?.uri) {
+        for (const step of interaction.steps ?? []) {
+          if (step.type === 'model_output') {
+            for (const block of step.content ?? []) {
+              if (block.type === 'video' && (block.data || block.uri)) {
+                videoPart = block;
+              }
+            }
+          }
+        }
+      }
+
+      let videoBuffer: Buffer;
+      const outMime = videoPart?.mime_type || 'video/mp4';
+
+      if (videoPart?.data) {
+        videoBuffer = Buffer.from(videoPart.data, 'base64');
+      } else if (videoPart?.uri) {
+        const parsedUri = new URL(videoPart.uri);
+        if (
+          parsedUri.protocol !== 'https:' ||
+          parsedUri.hostname !== 'generativelanguage.googleapis.com'
+        ) {
+          throw new Error(`Unexpected video output host: ${parsedUri.origin}`);
+        }
+        const upstream = await fetch(parsedUri, {
+          headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY ?? '' },
+        });
+        if (!upstream.ok) {
+          throw new Error(`Video download failed: HTTP ${upstream.status}`);
+        }
+        videoBuffer = Buffer.from(await upstream.arrayBuffer());
+      } else {
+        throw new Error(
+          `No video output returned (interaction status: ${interaction.status ?? 'unknown'}).`
+        );
+      }
+
+      res.setHeader('Content-Type', outMime);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(videoBuffer);
+    } catch (err: unknown) {
+      handleGeminiMediaError(err, res, 'Unable to generate video right now.');
     }
   });
 

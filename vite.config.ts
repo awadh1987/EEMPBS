@@ -181,8 +181,18 @@ export default defineConfig({
   base: './',
   plugins: [aisSyncStaticAndImportmapPlugin(importmapTable)],
   optimizeDeps: {
-    noDiscovery: true,
-    include: [],
+    include: [
+      'react',
+      'react-dom',
+      'react-dom/client',
+      'react/jsx-runtime',
+      'react/jsx-dev-runtime',
+      'recharts',
+      'dompurify',
+      'firebase/app',
+      'firebase/auth',
+      'firebase/firestore',
+    ],
   },
   server: {
     port: 3000,

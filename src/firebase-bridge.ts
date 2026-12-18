@@ -24,6 +24,8 @@ import {
   type DocumentData,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import './platform-charts';
+import './creative-lab';
 
 export enum OperationType {
   CREATE = 'create',
