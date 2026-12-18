@@ -1,0 +1,442 @@
+{
+  "entities": {
+    "TenantWorkspace": {
+      "title": "TenantWorkspace",
+      "description": "A multi-tenant brand studio workspace with white-label identity tokens and EEMP organization routing.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the tenant owner."
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$",
+          "description": "URL-safe tenant slug."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Display brand name of the tenant studio."
+        },
+        "specialty": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160,
+          "description": "Tenant marketing or brand specialty."
+        },
+        "tagline": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Hero positioning statement for this tenant."
+        },
+        "primaryCity": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Primary studio city."
+        },
+        "secondaryCity": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Secondary studio city."
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "Hex accent ink colour for white-label branding."
+        },
+        "customDomain": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Optional custom host domain mapped to this tenant."
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["starter", "growth", "enterprise"],
+          "description": "Subscription tier for multi-tenant limits."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "sandbox", "archived"],
+          "description": "Lifecycle status of the tenant workspace."
+        },
+        "eempOrgId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Linked End-to-End Marketing Platform organization identifier."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "slug",
+        "name",
+        "specialty",
+        "tagline",
+        "primaryCity",
+        "secondaryCity",
+        "accentColor",
+        "customDomain",
+        "plan",
+        "status",
+        "eempOrgId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TenantMember": {
+      "title": "TenantMember",
+      "description": "Role-based access membership record within a tenant workspace.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "strategist", "operator", "viewer"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "revoked"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "userId",
+        "ownerId",
+        "displayName",
+        "role",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EempIntegrationConfig": {
+      "title": "EempIntegrationConfig",
+      "description": "Configuration linking a tenant studio to EEMP (End-to-End Marketing Platform) modules and webhooks.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eempBaseUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "pattern": "^(|https://[a-zA-Z0-9.\\-/:_%?=&]+)$"
+        },
+        "eempWorkspaceKey": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "environment": {
+          "type": "string",
+          "enum": ["production", "staging", "sandbox"]
+        },
+        "syncMode": {
+          "type": "string",
+          "enum": ["realtime", "batch", "manual"]
+        },
+        "enabledModules": {
+          "type": "array",
+          "description": "Enabled EEMP modules (max 6)."
+        },
+        "webhookEvents": {
+          "type": "array",
+          "description": "Subscribed EEMP outbound webhook events (max 6)."
+        },
+        "defaultPipelineStage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "utmSource": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "autoSyncBriefs": {
+          "type": "boolean"
+        },
+        "syncHealth": {
+          "type": "string",
+          "enum": ["connected", "pending", "paused"]
+        },
+        "lastSyncedAt": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "ownerId",
+        "eempBaseUrl",
+        "eempWorkspaceKey",
+        "environment",
+        "syncMode",
+        "enabledModules",
+        "webhookEvents",
+        "defaultPipelineStage",
+        "utmSource",
+        "autoSyncBriefs",
+        "syncHealth",
+        "lastSyncedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TenantBrief": {
+      "title": "TenantBrief",
+      "description": "A project brief, scope estimate, or client inquiry saved under a tenant workspace for EEMP synchronization.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "clientCompany": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1200
+        },
+        "positioningAngle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400
+        },
+        "disciplines": {
+          "type": "array",
+          "description": "Selected studio practices (max 6)."
+        },
+        "deliverables": {
+          "type": "array",
+          "description": "Selected deliverables (max 16)."
+        },
+        "timelineLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "budgetTier": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "source": {
+          "type": "string",
+          "enum": ["brief_assistant", "scope_estimator", "inquiry_letter"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "approved", "synced", "archived"]
+        },
+        "eempRecordId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "ownerId",
+        "title",
+        "clientCompany",
+        "summary",
+        "positioningAngle",
+        "disciplines",
+        "deliverables",
+        "timelineLabel",
+        "budgetTier",
+        "source",
+        "status",
+        "eempRecordId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EempSyncLog": {
+      "title": "EempSyncLog",
+      "description": "Immutable audit record of an outbound synchronization event between EEMP Brand Studio and EEMP.",
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "brief.synced",
+            "scope.synced",
+            "brandkit.published",
+            "connection.verified",
+            "tenant.provisioned"
+          ]
+        },
+        "targetModule": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "payloadSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "httpStatus": {
+          "type": "integer"
+        },
+        "eempRef": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tenantId",
+        "ownerId",
+        "eventType",
+        "targetModule",
+        "payloadSummary",
+        "httpStatus",
+        "eempRef",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/TenantWorkspace" },
+      "description": "Multi-tenant brand studio workspaces isolated by ownerId and admin privileges."
+    },
+    "/tenants/{tenantId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/TenantMember" },
+      "description": "Role-based tenant members governed by parent tenant ownership."
+    },
+    "/tenants/{tenantId}/integrations/{integrationId}": {
+      "schema": { "$ref": "#/entities/EempIntegrationConfig" },
+      "description": "EEMP (End-to-End Marketing Platform) module, webhook, and pipeline routing config per tenant."
+    },
+    "/tenants/{tenantId}/briefs/{briefId}": {
+      "schema": { "$ref": "#/entities/TenantBrief" },
+      "description": "Saved Gemini briefs, scope estimates, and client inquiries scoped to a tenant workspace."
+    },
+    "/tenants/{tenantId}/syncLogs/{logId}": {
+      "schema": { "$ref": "#/entities/EempSyncLog" },
+      "description": "Append-only EEMP sync audit events per tenant."
+    }
+  }
+}

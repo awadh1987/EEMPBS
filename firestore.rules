@@ -1,0 +1,396 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Security Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(s) {
+      return s is string && s.size() >= 2 && s.size() <= 64 && s.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidOptionalCode(s, maxLen) {
+      return s is string && s.size() <= maxLen && s.matches('^[a-zA-Z0-9_\\-]*$');
+    }
+
+    function isValidHttpsUrl(u) {
+      return u is string && u.size() <= 240 && (u.size() == 0 || u.matches('^https://[a-zA-Z0-9.\\-/:_%?=&]+$'));
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'awadh.a.1987@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Master Gate helpers for multi-tenant isolation
+    function tenantExists(tenantId) {
+      return exists(/databases/$(database)/documents/tenants/$(tenantId));
+    }
+
+    function isTenantOwner(tenantId) {
+      return isVerified() && tenantExists(tenantId) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerId == request.auth.uid;
+    }
+
+    function isActiveTenantMember(tenantId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function canManageTenant(tenantId) {
+      return isAdmin() || isTenantOwner(tenantId);
+    }
+
+    function canAccessTenant(tenantId) {
+      return canManageTenant(tenantId) || isActiveTenantMember(tenantId);
+    }
+
+    // ---------- Entity Validation Blueprints (Anti-Update-Gap) ----------
+    function isValidTenantWorkspace(data) {
+      return data.keys().hasAll([
+          'ownerId', 'slug', 'name', 'specialty', 'tagline',
+          'primaryCity', 'secondaryCity', 'accentColor', 'customDomain',
+          'plan', 'status', 'eempOrgId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'slug', 'name', 'specialty', 'tagline',
+          'primaryCity', 'secondaryCity', 'accentColor', 'customDomain',
+          'plan', 'status', 'eempOrgId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        isValidSlug(data.slug) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.specialty is string && data.specialty.size() >= 2 && data.specialty.size() <= 160 &&
+        data.tagline is string && data.tagline.size() <= 200 &&
+        data.primaryCity is string && data.primaryCity.size() >= 2 && data.primaryCity.size() <= 60 &&
+        data.secondaryCity is string && data.secondaryCity.size() >= 2 && data.secondaryCity.size() <= 60 &&
+        isValidHexColor(data.accentColor) &&
+        data.customDomain is string && data.customDomain.size() <= 120 &&
+        data.plan in ['starter', 'growth', 'enterprise'] &&
+        data.status in ['active', 'sandbox', 'archived'] &&
+        isValidOptionalCode(data.eempOrgId, 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenantMember(data, tenantId, memberId) {
+      return data.keys().hasAll([
+          'tenantId', 'userId', 'ownerId', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'userId', 'ownerId', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.tenantId == tenantId &&
+        data.userId == memberId &&
+        isValidId(data.ownerId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['owner', 'strategist', 'operator', 'viewer'] &&
+        data.status in ['active', 'revoked'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEempIntegration(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'ownerId', 'eempBaseUrl', 'eempWorkspaceKey',
+          'environment', 'syncMode', 'enabledModules', 'webhookEvents',
+          'defaultPipelineStage', 'utmSource', 'autoSyncBriefs',
+          'syncHealth', 'lastSyncedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'ownerId', 'eempBaseUrl', 'eempWorkspaceKey',
+          'environment', 'syncMode', 'enabledModules', 'webhookEvents',
+          'defaultPipelineStage', 'utmSource', 'autoSyncBriefs',
+          'syncHealth', 'lastSyncedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerId) &&
+        isValidHttpsUrl(data.eempBaseUrl) &&
+        isValidOptionalCode(data.eempWorkspaceKey, 80) &&
+        data.environment in ['production', 'staging', 'sandbox'] &&
+        data.syncMode in ['realtime', 'batch', 'manual'] &&
+        data.enabledModules is list &&
+        data.enabledModules.size() <= 6 &&
+        data.enabledModules.hasOnly([
+          'crm_leads', 'campaign_builder', 'brand_dam',
+          'attribution_analytics', 'brief_pipeline', 'scope_billing'
+        ]) &&
+        data.webhookEvents is list &&
+        data.webhookEvents.size() <= 6 &&
+        data.webhookEvents.hasOnly([
+          'brief.created', 'brief.approved', 'scope.estimated',
+          'inquiry.submitted', 'asset.published'
+        ]) &&
+        data.defaultPipelineStage is string && data.defaultPipelineStage.size() >= 1 && data.defaultPipelineStage.size() <= 80 &&
+        isValidOptionalCode(data.utmSource, 64) &&
+        data.autoSyncBriefs is bool &&
+        data.syncHealth in ['connected', 'pending', 'paused'] &&
+        data.lastSyncedAt is string && data.lastSyncedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenantBrief(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'ownerId', 'title', 'clientCompany', 'summary',
+          'positioningAngle', 'disciplines', 'deliverables', 'timelineLabel',
+          'budgetTier', 'source', 'status', 'eempRecordId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'ownerId', 'title', 'clientCompany', 'summary',
+          'positioningAngle', 'disciplines', 'deliverables', 'timelineLabel',
+          'budgetTier', 'source', 'status', 'eempRecordId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerId) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.clientCompany is string && data.clientCompany.size() <= 120 &&
+        data.summary is string && data.summary.size() <= 1200 &&
+        data.positioningAngle is string && data.positioningAngle.size() <= 400 &&
+        data.disciplines is list && data.disciplines.size() <= 6 &&
+        (data.disciplines.size() == 0 || (data.disciplines[0] is string && data.disciplines[0].size() <= 60)) &&
+        data.deliverables is list && data.deliverables.size() <= 16 &&
+        (data.deliverables.size() == 0 || (data.deliverables[0] is string && data.deliverables[0].size() <= 120)) &&
+        data.timelineLabel is string && data.timelineLabel.size() <= 120 &&
+        data.budgetTier is string && data.budgetTier.size() <= 60 &&
+        data.source in ['brief_assistant', 'scope_estimator', 'inquiry_letter'] &&
+        data.status in ['draft', 'approved', 'synced', 'archived'] &&
+        isValidOptionalCode(data.eempRecordId, 80) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSyncLog(data, tenantId) {
+      return data.keys().hasAll([
+          'tenantId', 'ownerId', 'eventType', 'targetModule',
+          'payloadSummary', 'httpStatus', 'eempRef', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'ownerId', 'eventType', 'targetModule',
+          'payloadSummary', 'httpStatus', 'eempRef', 'createdAt'
+        ]) &&
+        data.tenantId == tenantId &&
+        isValidId(data.ownerId) &&
+        data.eventType in [
+          'brief.synced', 'scope.synced', 'brandkit.published',
+          'connection.verified', 'tenant.provisioned'
+        ] &&
+        data.targetModule is string && data.targetModule.size() >= 2 && data.targetModule.size() <= 60 &&
+        data.payloadSummary is string && data.payloadSummary.size() >= 2 && data.payloadSummary.size() <= 240 &&
+        data.httpStatus is int && data.httpStatus >= 100 && data.httpStatus <= 599 &&
+        isValidOptionalCode(data.eempRef, 80) &&
+        data.createdAt is timestamp;
+    }
+
+    // ---------- Connection Check & Admin Registry ----------
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isVerified() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, write: if false;
+    }
+
+    // ---------- Multi-Tenant Workspaces ----------
+    match /tenants/{tenantId} {
+      allow get: if isVerified() && isValidId(tenantId) && (
+        existing().ownerId == request.auth.uid || isAdmin() || isActiveTenantMember(tenantId)
+      );
+      allow list: if isVerified() && (
+        resource.data.ownerId == request.auth.uid || isAdmin()
+      );
+      allow create: if isVerified() &&
+        isValidId(tenantId) &&
+        isValidTenantWorkspace(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(tenantId) &&
+        isValidTenantWorkspace(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status != 'archived' &&
+            (
+              // Action: Update tenant branding & routing
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'specialty', 'tagline', 'primaryCity', 'secondaryCity',
+                'accentColor', 'customDomain', 'plan', 'eempOrgId', 'status', 'updatedAt'
+              ])
+            )
+          )
+        );
+      allow delete: if isVerified() && isValidId(tenantId) && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+
+      // Subcollection: Tenant Members (RBAC)
+      match /members/{memberId} {
+        allow get: if isVerified() && isValidId(tenantId) && isValidId(memberId) && (
+          request.auth.uid == memberId || canManageTenant(tenantId)
+        );
+        allow list: if isVerified() && isValidId(tenantId) &&
+          resource.data.tenantId == tenantId &&
+          (resource.data.ownerId == request.auth.uid || canManageTenant(tenantId));
+        allow create: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(memberId) &&
+          isValidTenantMember(incoming(), tenantId, memberId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canManageTenant(tenantId);
+        allow update: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(memberId) &&
+          isValidTenantMember(incoming(), tenantId, memberId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().userId == existing().userId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canManageTenant(tenantId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'role', 'status', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(tenantId) && isValidId(memberId) &&
+          canManageTenant(tenantId);
+      }
+
+      // Subcollection: EEMP Integration Configuration (Owner / Admin only)
+      match /integrations/{integrationId} {
+        allow get: if isVerified() && isValidId(tenantId) && isValidId(integrationId) &&
+          canManageTenant(tenantId);
+        allow list: if isVerified() && isValidId(tenantId) &&
+          resource.data.tenantId == tenantId &&
+          (resource.data.ownerId == request.auth.uid || canManageTenant(tenantId));
+        allow create: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(integrationId) &&
+          isValidEempIntegration(incoming(), tenantId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canManageTenant(tenantId);
+        allow update: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(integrationId) &&
+          isValidEempIntegration(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canManageTenant(tenantId) &&
+          (
+            // Action: Update EEMP platform integration & webhook settings
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'eempBaseUrl', 'eempWorkspaceKey', 'environment', 'syncMode',
+              'enabledModules', 'webhookEvents', 'defaultPipelineStage',
+              'utmSource', 'autoSyncBriefs', 'syncHealth', 'lastSyncedAt', 'updatedAt'
+            ])
+          );
+        allow delete: if isVerified() && isValidId(tenantId) && isValidId(integrationId) &&
+          canManageTenant(tenantId);
+      }
+
+      // Subcollection: Saved Tenant Briefs & Scope Estimates
+      match /briefs/{briefId} {
+        allow get: if isVerified() && isValidId(tenantId) && isValidId(briefId) &&
+          canAccessTenant(tenantId);
+        allow list: if isVerified() && isValidId(tenantId) &&
+          resource.data.tenantId == tenantId &&
+          (resource.data.ownerId == request.auth.uid || canAccessTenant(tenantId));
+        allow create: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(briefId) &&
+          isValidTenantBrief(incoming(), tenantId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canAccessTenant(tenantId);
+        allow update: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(briefId) &&
+          isValidTenantBrief(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAdmin() ||
+            (
+              canAccessTenant(tenantId) &&
+              existing().status != 'archived' &&
+              (
+                // Action: Update brief content & scope details
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title', 'clientCompany', 'summary', 'positioningAngle',
+                  'disciplines', 'deliverables', 'timelineLabel', 'budgetTier', 'updatedAt'
+                ]) ||
+                // Action: Transition brief status & record EEMP sync reference
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'eempRecordId', 'updatedAt'
+                ])
+              )
+            )
+          );
+        allow delete: if isVerified() && isValidId(tenantId) && isValidId(briefId) &&
+          canManageTenant(tenantId);
+      }
+
+      // Subcollection: Append-Only EEMP Sync Audit Logs
+      match /syncLogs/{logId} {
+        allow get: if isVerified() && isValidId(tenantId) && isValidId(logId) &&
+          canAccessTenant(tenantId);
+        allow list: if isVerified() && isValidId(tenantId) &&
+          resource.data.tenantId == tenantId &&
+          (resource.data.ownerId == request.auth.uid || canAccessTenant(tenantId));
+        allow create: if isVerified() &&
+          isValidId(tenantId) &&
+          isValidId(logId) &&
+          isValidSyncLog(incoming(), tenantId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          canAccessTenant(tenantId);
+        allow update, delete: if false;
+      }
+    }
+  }
+}

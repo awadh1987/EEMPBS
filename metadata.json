@@ -1,0 +1,8 @@
+{
+  "name": "EEMP Brand Studio",
+  "description": "Multi-tenant brand studio integrated with EEMP (End-to-End Marketing Platform), featuring white-label tenant workspaces, an interactive scope estimator, and a Gemini-powered project brief assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
